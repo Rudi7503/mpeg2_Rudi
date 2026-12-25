@@ -51,13 +51,13 @@ FAST_TAB_7  macro
             lea     (\1,d4.l),a5
             endm
 
-; FAST_TAB macro: \1=base_reg (pre-subtracted offset), \2=shift_right_minus_2, \3=mask
+; FAST_TAB macro: \1=base_reg, top 10 bits * 4 without variable shift or d5!
 FAST_TAB    macro
             move.l  d0,d4
-            moveq   #22,d5
-            lsr.l   d5,d4
-            lsl.l   #2,d4
-            lea     (\1,d4.l),a5
+            swap    d4
+            lsr.w   #4,d4
+            andi.w  #$FFC,d4
+            lea     (\1,d4.w),a5
             endm
 
 _get_non_intra_block_68080:
@@ -89,10 +89,10 @@ _vlc_non_intra_reg:
             NEEDBITS_M
             lea     _DCT_B14DC_8FAST,a5 ; first-coeff 8-bit lookup (no $28000000 branch!)
             move.l  d0,d4
-            moveq   #22,d5
-            lsr.l   d5,d4
+            swap    d4
+            lsr.w   #6,d4
             andi.w  #$3FC,d4
-            adda.l  d4,a5
+            adda.w  d4,a5
             moveq   #0,d4
             move.b  (a5),d4
             add.l   d4,d2
@@ -124,29 +124,35 @@ _vlc_non_intra_reg:
             add.l   d4,d4               ; j * 2
             moveq   #0,d6
             move.w  (a3,d4.l),d6
-            mulu.w  d6,d5        ; (2*level+1) * quant_matrix[j]
+            mulu.w  d6,d5               ; (2*level+1) * quant_matrix[j]
             lsr.l   #1,d5               ; (>>5)<<4 == (>>1)&~15
             andi.w  #$FFF0,d5
+            cmpi.l  #32752,d5           ; fast saturate check (2047 << 4)
+            bhi.s   .n_sat_slow
             tst.l   d0                  ; SBITS(bit_buf, 1)
-            bpl.s   .n_pos
+            bpl.s   .n_sat_ok
             neg.l   d5
-.n_pos:
-            move.w  d5,d6
-            ext.l   d6
-            cmp.l   d5,d6
-            beq.s   .n_sat_ok
-            tst.l   d5
+.n_sat_ok:
+            move.w  d5,(a1,d4.l)        ; dest[j] = val
+            eor.l   d5,d3               ; mismatch ^= val
+            add.l   d0,d0               ; bit_buf <<= 1
+            tst.l   d1
+            ble.s   .loop               ; 1 taken branch when bits <= 0!
+            moveq   #0,d4
+            move.w  (a0)+,d4
+            lsl.l   d1,d4
+            or.l    d4,d0
+            moveq   #16,d4
+            sub.l   d4,d1
+            bra.w   .loop
+.n_sat_slow:
+            tst.l   d0
             bmi.s   .n_sat_neg
             move.l  #32752,d5           ; 2047 << 4
             bra.s   .n_sat_ok
 .n_sat_neg:
             move.l  #-32768,d5          ; -2048 << 4
-.n_sat_ok:
-            move.w  d5,(a1,d4.l)        ; dest[j] = val
-            eor.l   d5,d3               ; mismatch ^= val
-            add.l   d0,d0               ; bit_buf <<= 1
-            NEEDBITS_M
-            bra.w   .loop
+            bra.s   .n_sat_ok
 
 .ni_slow_or_done:
             cmpi.w  #255,d4
@@ -321,28 +327,34 @@ _vlc_b15_reg:
             add.l   d4,d4               ; j * 2
             moveq   #0,d6
             move.w  (a3,d4.l),d6
-            mulu.w  d6,d5        ; tab->level * quant_matrix[j]
+            mulu.w  d6,d5               ; tab->level * quant_matrix[j]
             andi.w  #$FFF0,d5           ; (>>4)<<4 == &~15
+            cmpi.l  #32752,d5           ; fast saturate check (2047 << 4)
+            bhi.s   .b15_sat_slow
             tst.l   d0
-            bpl.s   .b15_npos
+            bpl.s   .b15_nsat_ok
             neg.l   d5
-.b15_npos:
-            move.w  d5,d6
-            ext.l   d6
-            cmp.l   d5,d6
-            beq.s   .b15_nsat_ok
-            tst.l   d5
+.b15_nsat_ok:
+            move.w  d5,(a1,d4.l)
+            eor.l   d5,d3
+            add.l   d0,d0
+            tst.l   d1
+            ble.s   .b15_loop           ; 1 taken branch when bits <= 0!
+            moveq   #0,d4
+            move.w  (a0)+,d4
+            lsl.l   d1,d4
+            or.l    d4,d0
+            moveq   #16,d4
+            sub.l   d4,d1
+            bra.w   .b15_loop
+.b15_sat_slow:
+            tst.l   d0
             bmi.s   .b15_nsat_neg
             move.l  #32752,d5
             bra.s   .b15_nsat_ok
 .b15_nsat_neg:
             move.l  #-32768,d5
-.b15_nsat_ok:
-            move.w  d5,(a1,d4.l)
-            eor.l   d5,d3
-            add.l   d0,d0
-            NEEDBITS_M
-            bra.w   .b15_loop
+            bra.s   .b15_nsat_ok
 
 .b15_slow_or_done:
             cmpi.w  #255,d4
@@ -502,26 +514,32 @@ _vlc_b14_reg:
             move.w  (a3,d4.l),d6
             mulu.w  d6,d5
             andi.w  #$FFF0,d5           ; (>>4)<<4 == &~15
+            cmpi.l  #32752,d5           ; fast saturate check (2047 << 4)
+            bhi.s   .b14_sat_slow
             tst.l   d0
-            bpl.s   .b14_npos
+            bpl.s   .b14_nsat_ok
             neg.l   d5
-.b14_npos:
-            move.w  d5,d6
-            ext.l   d6
-            cmp.l   d5,d6
-            beq.s   .b14_nsat_ok
-            tst.l   d5
+.b14_nsat_ok:
+            move.w  d5,(a1,d4.l)
+            eor.l   d5,d3
+            add.l   d0,d0
+            tst.l   d1
+            ble.s   .b14_loop           ; 1 taken branch when bits <= 0!
+            moveq   #0,d4
+            move.w  (a0)+,d4
+            lsl.l   d1,d4
+            or.l    d4,d0
+            moveq   #16,d4
+            sub.l   d4,d1
+            bra.w   .b14_loop
+.b14_sat_slow:
+            tst.l   d0
             bmi.s   .b14_nsat_neg
             move.l  #32752,d5
             bra.s   .b14_nsat_ok
 .b14_nsat_neg:
             move.l  #-32768,d5
-.b14_nsat_ok:
-            move.w  d5,(a1,d4.l)
-            eor.l   d5,d3
-            add.l   d0,d0
-            NEEDBITS_M
-            bra.w   .b14_loop
+            bra.s   .b14_nsat_ok
 
 .b14_slow_or_done:
             cmpi.w  #255,d4

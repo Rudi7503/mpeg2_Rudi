@@ -54,7 +54,13 @@
     - **A6000 `test_pal_250.m2v` (`vob_bench`, `--no-crc`):** `35,55` → **`35,84 fps` (`6.975,24 ms`, `1,43×` PAL, `3,11×` vs. C-Baseline!)**.
     - **A6000 `dvd_dump_small.vob` (`vob_bench`, `--no-crc`):** `22,74` → **`22,79 fps` (`7.942,19 ms`, `0,91×` PAL)**.
     - **Frisches CCC-Stage-Profil (`vob_bench_prof`, `dvd_dump_small.vob`, `5.305.163 CCC/f`, `18,72 fps`):** `VLC+DQ` **`2.912.804` (54,9 %, −31,5K)**, `IDCT` **`1.426.971` (26,9 %)**, `MC` **`752.567` (14,2 %)**, `Header` **`212.820` (4,0 %)**.
-  - **Backup:** `D:\programmier_ordner\Apollocrossdev_windows\mpeg2_video_decoder_backup_2026-12-25.zip` (84 Dateien, 11,20 MB).
+  - **`swap`-`FAST_TAB` + schneller `SATURATE`-Fastpath (`cmpi.l #32752,d5; bhi.s`) + Single-Branch `NEEDBITS`-Tail (`tst.l d1; ble.s .loop`) in [vlc_68080.s](file:///D:/programmier_ordner/Apollocrossdev_windows/mpeg2_video_decoder/asm/vlc_68080.s) (`1.626 B` Code, `VLC BRANCHES CLEAN`):**
+    - **Bit-exakt verifiziert:** `test_pal_250.m2v` `FNV1a=0xFAF7A23F`, `dvd_dump_small.vob` `FNV1a=0x2882BAB4`, `IDCT [775.365 calls]`, `MC [668.529 calls]`.
+    - **A6000 `test_pal_250.m2v` (`vob_bench`, `--no-crc`):** `35,84` → **`36,15 fps` (`6.915,12 ms`, `1,45×` PAL, `3,14×` vs. C-Baseline!)**.
+    - **A6000 `dvd_dump_small.vob` (`vob_bench`, `--no-crc`):** `22,79` → **`23,29 fps` (`7.771,99 ms`, `0,93×` PAL)**.
+    - **Frisches CCC-Stage-Profil (`vob_bench_prof`, `dvd_dump_small.vob`, `4.612.354 CCC/f`, `21,53 fps`!):** `VLC+DQ` **`2.314.884` (50,2 %, −598K / −20,5 %)**, `IDCT` **`1.399.974` (30,4 %)**, `MC` **`680.127` (14,7 %)**, `Header` **`217.367` (4,7 %)**.
+    - *(Verworfen: Byte-3 `2*level+1` in LUT war auf A6000 leicht langsamer durch zusätzlichen Memory-Read: `7.938 ms` / `7.050 ms`.)*
+  - **Backup:** `D:\programmier_ordner\Apollocrossdev_windows\mpeg2_video_decoder_backup_2026-12-25.zip` + privates GitHub-Repo `Rudi7503/mpeg2_Rudi`.
   - **`CacheClearE(691200, CACRF_ClearD)` auf A6000:** nur **`25 CCC` (`0,000 ms`)** — komplett kostenlos!
 
 ## Phase 4: DVD-Player (.VOB A/V-Sync)
