@@ -173,16 +173,12 @@ Alle Werte sind Probe-korrigiert (`DP_START+STOP = 10,1 CCC`, `DP_INC = 2,0 CCC`
   - `test_pal_250.m2v`: `6.570` → **`6.093 ms` (`38,05` → `41,03 fps`, +7,8%, 1,64× PAL!)**, `0xFAF7A23F`.
   - `test_interlaced_pal.m2v`: `2.785` → **`2.594 ms` (`35,90` → `38,54 fps`, +7,4%, 1,54× PAL!)**, `0x0583A6A6`.
 
-### Schritt 6.4 — IDCT Mismatch/Sparse-Analyse & `IDCT_ADD` `STORE_ADD_ROW`-Pipelining *(Ziel: 30,8% auf `dvd_dump`!)*
-- **Problem:**
-  - `IDCT_ADD` (`19,0%`, `343–368 CCC/blk`) + `IDCT_COPY` (`11,8%`, `279–280 CCC/blk`) = **`30,8%` auf `dvd_dump`** (`13,06 ms/f`!).
-  - Wegen MPEG-2 Mismatch (`dest[63] ^= 16`) greift `IDCT_COPY dc-only` **0,0%** und `r2=0` nur **1,3%–3,8%** — trotzdem führen wir bei **97% aller Blöcke** `16× or.l` (bzw. `32× or.l`) umsonst aus!
-- **Ansatz (zuerst kurz per Host-Skript echte Block-Sparsity ohne `block[63]=16` messen!):**
-  1. **Host-Statistik (5 Minuten, ohne A6000):** Mit einem kleinen C/Python-Check auf `dvd_dump` & `test_pal_250` messen, wie viele Blöcke bei Intra (`idct_copy`) wirklich DC-only sind (inkl. `block[63]==16`) und wie oft Zeilen 4–7 abgesehen von `block[63]==16` leer sind!
-  2. **`IDCT_COPY` DC-only mit Mismatch-Check (100% bit-exakt):** Genau wie bei `IDCT_ADD` (`last == 0` / kein AC aus `_vlc_b14/b15_reg` zurückgeben!): Wenn kein AC-Koeffizient dekodiert wurde UND `(block[0] & 0x70) != 0x40`, reicht ein einzelner konstanter DC-Wert für alle 8×8 Pixel + `clr.w (a0); clr.w 126(a0)`! Spart komplette 32× `or.l`-Scans bei Intra-Blöcken!
-  3. **16× `or.l`-Scan eliminieren:** Wenn `_vlc_*_reg` bereits ein Flag/Maske (z.B. `or.w d4,d7`? Achtung `d7=64`, oder oberes Wort eines freien Registers bzw. `last_row` trackt) liefert, entfallen die 16× `or.l` in `idct_copy` & `idct_add` komplett (oder wenn `r2=0` echt <4% ist, kann der ganze 16× `or.l`-Scan testweise gegen VLC-Flag getauscht werden!).
-  4. **`STORE_ADD_ROW` Pipelining in `asm/idct_ammx.s`:** `IDCT_ADD` kostet `+63..89 CCC` mehr als `IDCT_COPY` wegen `load (a1); 2× vperm; 2× paddw; packuswb; store (a1)` seriell pro Zeile. Zwei Zeilen überlappen (`load` von Zeile `i+1` vor `packuswb`/`store` von Zeile `i` ausgeben, DDR3-Read/Write-Turnaround reduzieren durch Vorab-Laden von 2–4 Zeilen in freie E-Register oder 2er-Paare!).
-- **Verifikation:** `idct_harness` (`memcmp==0` / exakter Fehlervergleich) + `python tools/a6000_bench_safe.py bench` (exakte 3 CRCs!).
+### Schritt 6.4 — `asm/idct_ammx.s`: Tote `16×/32× or.l`-Scans entfernt + `_idct_copy_reg` inline *(ERLEDIGT & A6000-VERIFIZIERT)*
+- **Ergebnis auf A6000 (alle 3 CRCs 100% bit-exakt):**
+  - `dvd_dump_small.vob`: `7.170` → **`7.031 ms` (`25,24` → `25,74 fps`, +2,0%, 1,03× PAL!)**, `0x2882BAB4`.
+  - `test_pal_250.m2v`: `6.093` → **`6.006 ms` (`41,03` → `41,63 fps`, +1,5%, 1,67× PAL!)**, `0xFAF7A23F`.
+  - `test_interlaced_pal.m2v`: `2.594` → **`2.560 ms` (`38,54` → `39,07 fps`, +1,4%, 1,56× PAL!)**, `0x0583A6A6`.
+  - *(Verworfen: `ADD_4ROWS`-Pipelining war langsamer: `+127 ms` VOB, `+87 ms` PAL, `+29 ms` IL — `dest` ist bereits heiß im L1-D-Cache!)*
 
 ### Schritt 6.5 — Slice-Control (`Intra DC`, `MB modes/CBP/MBA`) & VLC `B14/NI` Feintuning
 - **Problem:**

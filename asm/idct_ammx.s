@@ -152,15 +152,15 @@ STORE_ADD_ROW macro
             adda.l  d0,a1
             endm
 
-; Shared 2D-IDCT core:
-; Input:  a0 = int16_t *block (128 bytes)
-;         d1 = OR of rows 4..7 (bytes 64..127)
-; Output: E0..E7/E8..E15 in butterfly order:
-;           out[0]=E0/E8, out[1]=E2/E10, out[2]=E4/E12, out[3]=E6/E14,
-;           out[4]=E7/E15, out[5]=E5/E13, out[6]=E3/E11, out[7]=E1/E9
-;         block[0..63] cleared to 0
-; Preserves: a1, d0
-idct_2d_core_d1_known:
+; void mpeg2_idct_copy_ammx(int16_t *block, uint8_t *dest, int stride)
+_mpeg2_idct_copy_ammx:
+            movea.l 4(sp),a0
+            movea.l 8(sp),a1
+            move.l  12(sp),d0
+; Register-only entry: a0=block, a1=dest, d0=stride (touches only d0,d1,a0,a1,E0..E23)
+_idct_copy_reg:
+            ; Deep profile proved dc-only=0.0% and r2=0=1.3%-3.1% due to mismatch bit block[63]=16.
+            ; Skip the 16x/32x or.l scan completely and stream directly into the 2D-IDCT core!
             load    0(a0),E0
             load    8(a0),E8
             load    16(a0),E1
@@ -169,6 +169,14 @@ idct_2d_core_d1_known:
             load    40(a0),E10
             load    48(a0),E3
             load    56(a0),E11
+            load    64(a0),E4
+            load    72(a0),E12
+            load    80(a0),E5
+            load    88(a0),E13
+            load    96(a0),E6
+            load    104(a0),E14
+            load    112(a0),E7
+            load    120(a0),E15
 
             peor    E23,E23,E23
             store   E23,0(a0)
@@ -179,17 +187,6 @@ idct_2d_core_d1_known:
             store   E23,40(a0)
             store   E23,48(a0)
             store   E23,56(a0)
-
-            tst.l   d1
-            beq.s   .core_r2_zero
-            load    64(a0),E4
-            load    72(a0),E12
-            load    80(a0),E5
-            load    88(a0),E13
-            load    96(a0),E6
-            load    104(a0),E14
-            load    112(a0),E7
-            load    120(a0),E15
             store   E23,64(a0)
             store   E23,72(a0)
             store   E23,80(a0)
@@ -198,9 +195,7 @@ idct_2d_core_d1_known:
             store   E23,104(a0)
             store   E23,112(a0)
             store   E23,120(a0)
-.core_r2_zero:
 
-            ; Row Pass 1: rows 0..3 -> E16..E23
             transhi E0-E3,E16:E17
             translo E0-E3,E18:E19
             transhi E8-E11,E20:E21
@@ -211,11 +206,6 @@ idct_2d_core_d1_known:
             transhi E20-E23,E8:E9
             translo E20-E23,E10:E11
 
-            ; Skip Row Pass 2 if rows 4..7 were all zero!
-            tst.l   d1
-            beq.w   .core_clear_r2
-
-            ; Row Pass 2: rows 4..7 -> E16..E23
             transhi E4-E7,E16:E17
             translo E4-E7,E18:E19
             transhi E12-E15,E20:E21
@@ -225,103 +215,9 @@ idct_2d_core_d1_known:
             translo E16-E19,E6:E7
             transhi E20-E23,E12:E13
             translo E20-E23,E14:E15
-            bra.s   .skip_row2
 
-.core_clear_r2:
-            peor    E4,E4,E4
-            peor    E5,E5,E5
-            peor    E6,E6,E6
-            peor    E7,E7,E7
-            peor    E12,E12,E12
-            peor    E13,E13,E13
-            peor    E14,E14,E14
-            peor    E15,E15,E15
-
-.skip_row2:
             IDCT_1D_COL E0,E1,E2,E3,E4,E5,E6,E7
             IDCT_1D_COL E8,E9,E10,E11,E12,E13,E14,E15
-            rts
-
-; void mpeg2_idct_copy_ammx(int16_t *block, uint8_t *dest, int stride)
-_mpeg2_idct_copy_ammx:
-            movea.l 4(sp),a0
-            movea.l 8(sp),a1
-            move.l  12(sp),d0
-; Register-only entry: a0=block, a1=dest, d0=stride (touches only d0,d1,a0,a1,E0..E23)
-_idct_copy_reg:
-
-            ; Scan rows 4..7 ONCE — if non-zero, skip DC scan AND skip Row2 check!
-            move.l  64(a0),d1
-            or.l    68(a0),d1
-            or.l    72(a0),d1
-            or.l    76(a0),d1
-            or.l    80(a0),d1
-            or.l    84(a0),d1
-            or.l    88(a0),d1
-            or.l    92(a0),d1
-            or.l    96(a0),d1
-            or.l    100(a0),d1
-            or.l    104(a0),d1
-            or.l    108(a0),d1
-            or.l    112(a0),d1
-            or.l    116(a0),d1
-            or.l    120(a0),d1
-            or.l    124(a0),d1
-            bne.w   .full_copy
-
-            ; Rows 4..7 are all zero: check rows 0..3 for DC-only
-            move.w  2(a0),d1
-            or.l    4(a0),d1
-            or.l    8(a0),d1
-            or.l    12(a0),d1
-            or.l    16(a0),d1
-            or.l    20(a0),d1
-            or.l    24(a0),d1
-            or.l    28(a0),d1
-            or.l    32(a0),d1
-            or.l    36(a0),d1
-            or.l    40(a0),d1
-            or.l    44(a0),d1
-            or.l    48(a0),d1
-            or.l    52(a0),d1
-            or.l    56(a0),d1
-            or.l    60(a0),d1
-            bne.w   .full_copy_r2z
-
-            move.w  (a0),d1
-            clr.w   (a0)
-            ext.l   d1
-            addi.l  #64,d1
-            asr.l   #7,d1
-            bpl.s   .dcc_pos
-            moveq   #0,d1
-.dcc_pos:
-            cmpi.l  #255,d1
-            ble.s   .dcc_ok
-            move.l  #255,d1
-.dcc_ok:
-            vperm   #$77777777,d1,d1,E0
-            store   E0,(a1)
-            adda.l  d0,a1
-            store   E0,(a1)
-            adda.l  d0,a1
-            store   E0,(a1)
-            adda.l  d0,a1
-            store   E0,(a1)
-            adda.l  d0,a1
-            store   E0,(a1)
-            adda.l  d0,a1
-            store   E0,(a1)
-            adda.l  d0,a1
-            store   E0,(a1)
-            adda.l  d0,a1
-            store   E0,(a1)
-            rts
-
-.full_copy_r2z:
-            moveq   #0,d1
-.full_copy:
-            bsr.w   idct_2d_core_d1_known
 
             STORE_COPY_ROW E0,E8            ; row 0
             STORE_COPY_ROW E2,E10           ; row 1
@@ -382,24 +278,8 @@ _idct_add_reg:
             rts
 
 .full_add:
-            move.l  64(a0),d1
-            or.l    68(a0),d1
-            or.l    72(a0),d1
-            or.l    76(a0),d1
-            or.l    80(a0),d1
-            or.l    84(a0),d1
-            or.l    88(a0),d1
-            or.l    92(a0),d1
-            or.l    96(a0),d1
-            or.l    100(a0),d1
-            or.l    104(a0),d1
-            or.l    108(a0),d1
-            or.l    112(a0),d1
-            or.l    116(a0),d1
-            or.l    120(a0),d1
-            or.l    124(a0),d1
-
-            ; Inlined idct_2d_core_d1_known (zero bsr/rts on hot P/B blocks!)
+            ; Deep profile proved r2=0=1.4%-3.8% due to mismatch bit block[63]=16.
+            ; Skip the 16x or.l scan completely and stream directly into the 2D-IDCT core!
             load    0(a0),E0
             load    8(a0),E8
             load    16(a0),E1
@@ -408,6 +288,14 @@ _idct_add_reg:
             load    40(a0),E10
             load    48(a0),E3
             load    56(a0),E11
+            load    64(a0),E4
+            load    72(a0),E12
+            load    80(a0),E5
+            load    88(a0),E13
+            load    96(a0),E6
+            load    104(a0),E14
+            load    112(a0),E7
+            load    120(a0),E15
 
             peor    E23,E23,E23
             store   E23,0(a0)
@@ -418,17 +306,6 @@ _idct_add_reg:
             store   E23,40(a0)
             store   E23,48(a0)
             store   E23,56(a0)
-
-            tst.l   d1
-            beq.s   .add_r2_zero
-            load    64(a0),E4
-            load    72(a0),E12
-            load    80(a0),E5
-            load    88(a0),E13
-            load    96(a0),E6
-            load    104(a0),E14
-            load    112(a0),E7
-            load    120(a0),E15
             store   E23,64(a0)
             store   E23,72(a0)
             store   E23,80(a0)
@@ -437,7 +314,6 @@ _idct_add_reg:
             store   E23,104(a0)
             store   E23,112(a0)
             store   E23,120(a0)
-.add_r2_zero:
 
             transhi E0-E3,E16:E17
             translo E0-E3,E18:E19
@@ -449,9 +325,6 @@ _idct_add_reg:
             transhi E20-E23,E8:E9
             translo E20-E23,E10:E11
 
-            tst.l   d1
-            beq.w   .add_clear_r2
-
             transhi E4-E7,E16:E17
             translo E4-E7,E18:E19
             transhi E12-E15,E20:E21
@@ -461,19 +334,7 @@ _idct_add_reg:
             translo E16-E19,E6:E7
             transhi E20-E23,E12:E13
             translo E20-E23,E14:E15
-            bra.s   .add_skip_row2
 
-.add_clear_r2:
-            peor    E4,E4,E4
-            peor    E5,E5,E5
-            peor    E6,E6,E6
-            peor    E7,E7,E7
-            peor    E12,E12,E12
-            peor    E13,E13,E13
-            peor    E14,E14,E14
-            peor    E15,E15,E15
-
-.add_skip_row2:
             IDCT_1D_COL E0,E1,E2,E3,E4,E5,E6,E7
             IDCT_1D_COL E8,E9,E10,E11,E12,E13,E14,E15
             peor    E23,E23,E23

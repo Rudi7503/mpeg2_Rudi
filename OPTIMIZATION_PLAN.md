@@ -132,7 +132,11 @@
   - **A6000 `dvd_dump_small.vob`:** `7.363` → **`7.170 ms` (`24,58` → `25,24 fps`, −193 ms / +2,7%, 1,01× PAL!)**.
   - **A6000 `test_pal_250.m2v`:** `6.570` → **`6.093 ms` (`38,05` → `41,03 fps`, −477 ms / +7,8%, 1,64× PAL, 3,56× vs. C-Baseline!)**.
   - **A6000 `test_interlaced_pal.m2v`:** `2.785` → **`2.594 ms` (`35,90` → `38,54 fps`, −191 ms / +7,4%, 1,54× PAL!)**.
-- [ ] **6.4** `idct_ammx.s` / `vlc_68080.s`: Mismatch/Sparse-Fix (`IDCT_COPY` DC-only, Wegfall 16× `or.l`-Scan).
+- [x] **6.4** `asm/idct_ammx.s`: Tote `16×/32× or.l`-Scans auf Zeilen 4–7 & 0–3 in `_idct_copy_reg` und `_idct_add_reg` entfernt + `_idct_copy_reg` inline (weil Mismatch `block[63]=16` `dc-only=0,0%` und `r2=0=1,3–3,8%` verursacht).
+  - **100% bit-exakt auf A6000:** `dvd_dump` `0x2882BAB4`, `test_pal_250` `0xFAF7A23F`, `test_il_pal` `0x0583A6A6`.
+  - **A6000 `dvd_dump_small.vob`:** `7.170` → **`7.031 ms` (`25,24` → `25,74 fps`, −139 ms / +2,0%, 1,03× PAL!)**.
+  - **A6000 `test_pal_250.m2v`:** `6.093` → **`6.006 ms` (`41,03` → `41,63 fps`, −87 ms / +1,5%, 1,67× PAL!)**.
+  - **A6000 `test_interlaced_pal.m2v`:** `2.594` → **`2.560 ms` (`38,54` → `39,07 fps`, −34 ms / +1,4%, 1,56× PAL!)**.
   - *(Verworfen: 4-Zeilen-gebatchtes `ADD_4ROWS` in `idct_ammx.s` war zwar bit-exakt, aber auf allen 3 Clips langsamer: `+127 ms` VOB [`7.297 ms`], `+87 ms` PAL [`6.180 ms`], `+29 ms` IL [`2.623 ms`] — weil `dest` nach MC bereits heiß im 68080 L1-D-Cache liegt und `(a1,d0.l)` + doppeltes `adda.l` nur Zusatz-Zyklen kosten! Sauber revertiert.)*
 - [ ] **6.5** `slice_68080.s` / `vlc_68080.s`: MBA=1 Fastpath, `Intra DC`-Straffung & VLC `B14/NI` `lt02`-Tuning.
 
