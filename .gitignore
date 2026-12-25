@@ -16,5 +16,7 @@ tools/deep_prof/build/
 # Temp / OS files
 *.tmp
 *.bak
+*.pyc
+__pycache__/
 .DS_Store
 Thumbs.db
