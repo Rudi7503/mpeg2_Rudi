@@ -405,58 +405,56 @@ _mc_avg_y_8_reg:
             dbra    d1,.loop
             rts
 
-; ---- PUT XY ----
-; Macro: unpack horizontal sum of 8 bytes at (\1) + (\2) into 16-bit pair \3:\4
-; Requires E15 = 0. Uses E0, E1, E6, E7 as scratch.
-HSUM_8B     macro
+; ---- PUT XY & AVG XY (EXACT 8-wide byte formula, ZERO vperm/16-bit unpack!) ----
+; Exact identity for all bytes a,b,c,d in [0..255]:
+;   x1  = pavgb(a, b),  s1 = a ^ b
+;   x2  = pavgb(c, d),  s2 = c ^ d
+;   err = ((s1 | s2) & (x1 ^ x2)) & 0x0101010101010101
+;   out = pavgb(x1, x2) - err   == (a + b + c + d + 2) >> 2   (100% bit-exact!)
+; Macro: load 8 bytes at (\1) and (\2) -> X=\3 (pavgb), S=\4 (xor)
+HPAIR_8B    macro
             load    \1,E0
             load    \2,E1
-            vperm   #$80818283,E0,E15,\3
-            vperm   #$84858687,E0,E15,\4
-            vperm   #$80818283,E1,E15,E6
-            vperm   #$84858687,E1,E15,E7
-            paddw   E6,\3,\3
-            paddw   E7,\4,\4
+            pavgb   E1,E0,\3
+            peor    E1,E0,\4
             endm
 
-; Macro: finish exact avg4 from top (\1:\2) and bot (\3:\4) -> E0 (keeps bot in \3:\4!)
-AVG4_FROM_SUMS macro
-            paddw   \3,\1,\1
-            paddw   \4,\2,\2
-            paddw.w #2,\1,\1
-            paddw.w #2,\2,\2
-            pmulh.w #16384,\1,\1
-            pmulh.w #16384,\2,\2
-            packuswb \1,\2,E0
+; Macro: exact avg4 from top (X=\1, S=\2) and bot (X=\3, S=\4) -> E0 (keeps bot in \3,\4!)
+; Requires E15 = 0x0101010101010101. Uses E4, E5 as scratch.
+AVG4_BYTE   macro
+            por     \2,\4,E4
+            peor    \1,\3,E5
+            pand    E4,E5,E5
+            pand    E15,E5,E5
+            pavgb   \3,\1,E0
+            psubusb E5,E0,E0
             endm
 
 _MC_put_xy_16_ammx:
             MC_PROLOG
 _mc_put_xy_16_reg:
-            peor    E15,E15,E15
+            load    _mc_ones_01(pc),E15
             addq.l  #1,d1
             lsr.l   #1,d1
-            subq.l  #1,d1                   ; pairs of rows (height is 16)
-            HSUM_8B (a1),1(a1),E8,E9        ; row 0 left
-            HSUM_8B 8(a1),9(a1),E10,E11     ; row 0 right
+            subq.l  #1,d1                   ; pairs of rows (height is 8 or 16)
+            HPAIR_8B (a1),1(a1),E8,E9       ; row 0 left
+            HPAIR_8B 8(a1),9(a1),E10,E11    ; row 0 right
             adda.l  d0,a1
 .loop:
-            ; Even row: top=(E8:E9, E10:E11), bot=(E12:E13, E14:E2?) -> left then right!
-            HSUM_8B (a1),1(a1),E12,E13      ; row 1 left
-            AVG4_FROM_SUMS E8,E9,E12,E13
+            HPAIR_8B (a1),1(a1),E12,E13     ; row 1 left
+            AVG4_BYTE E8,E9,E12,E13
             store   E0,(a0)
-            HSUM_8B 8(a1),9(a1),E2,E3       ; row 1 right
-            AVG4_FROM_SUMS E10,E11,E2,E3
+            HPAIR_8B 8(a1),9(a1),E2,E3      ; row 1 right
+            AVG4_BYTE E10,E11,E2,E3
             store   E0,8(a0)
             adda.l  d0,a1
             adda.l  d0,a0
 
-            ; Odd row: top=(E12:E13, E2:E3), bot=(E8:E9, E10:E11) — zero copies!
-            HSUM_8B (a1),1(a1),E8,E9        ; row 2 left
-            AVG4_FROM_SUMS E12,E13,E8,E9
+            HPAIR_8B (a1),1(a1),E8,E9       ; row 2 left
+            AVG4_BYTE E12,E13,E8,E9
             store   E0,(a0)
-            HSUM_8B 8(a1),9(a1),E10,E11     ; row 2 right
-            AVG4_FROM_SUMS E2,E3,E10,E11
+            HPAIR_8B 8(a1),9(a1),E10,E11    ; row 2 right
+            AVG4_BYTE E2,E3,E10,E11
             store   E0,8(a0)
             adda.l  d0,a1
             adda.l  d0,a0
@@ -466,21 +464,21 @@ _mc_put_xy_16_reg:
 _MC_put_xy_8_ammx:
             MC_PROLOG
 _mc_put_xy_8_reg:
-            peor    E15,E15,E15
+            load    _mc_ones_01(pc),E15
             addq.l  #1,d1
             lsr.l   #1,d1
             subq.l  #1,d1
-            HSUM_8B (a1),1(a1),E8,E9
+            HPAIR_8B (a1),1(a1),E8,E9
             adda.l  d0,a1
 .loop:
-            HSUM_8B (a1),1(a1),E12,E13
-            AVG4_FROM_SUMS E8,E9,E12,E13
+            HPAIR_8B (a1),1(a1),E12,E13
+            AVG4_BYTE E8,E9,E12,E13
             store   E0,(a0)
             adda.l  d0,a1
             adda.l  d0,a0
 
-            HSUM_8B (a1),1(a1),E8,E9
-            AVG4_FROM_SUMS E12,E13,E8,E9
+            HPAIR_8B (a1),1(a1),E8,E9
+            AVG4_BYTE E12,E13,E8,E9
             store   E0,(a0)
             adda.l  d0,a1
             adda.l  d0,a0
@@ -491,34 +489,34 @@ _mc_put_xy_8_reg:
 _MC_avg_xy_16_ammx:
             MC_PROLOG
 _mc_avg_xy_16_reg:
-            peor    E15,E15,E15
+            load    _mc_ones_01(pc),E15
             addq.l  #1,d1
             lsr.l   #1,d1
             subq.l  #1,d1
-            HSUM_8B (a1),1(a1),E8,E9
-            HSUM_8B 8(a1),9(a1),E10,E11
+            HPAIR_8B (a1),1(a1),E8,E9
+            HPAIR_8B 8(a1),9(a1),E10,E11
             adda.l  d0,a1
 .loop:
-            HSUM_8B (a1),1(a1),E12,E13
-            AVG4_FROM_SUMS E8,E9,E12,E13
+            HPAIR_8B (a1),1(a1),E12,E13
+            AVG4_BYTE E8,E9,E12,E13
             load    (a0),E4
             pavgb   E4,E0,E0
             store   E0,(a0)
-            HSUM_8B 8(a1),9(a1),E2,E3
-            AVG4_FROM_SUMS E10,E11,E2,E3
+            HPAIR_8B 8(a1),9(a1),E2,E3
+            AVG4_BYTE E10,E11,E2,E3
             load    8(a0),E4
             pavgb   E4,E0,E0
             store   E0,8(a0)
             adda.l  d0,a1
             adda.l  d0,a0
 
-            HSUM_8B (a1),1(a1),E8,E9
-            AVG4_FROM_SUMS E12,E13,E8,E9
+            HPAIR_8B (a1),1(a1),E8,E9
+            AVG4_BYTE E12,E13,E8,E9
             load    (a0),E4
             pavgb   E4,E0,E0
             store   E0,(a0)
-            HSUM_8B 8(a1),9(a1),E10,E11
-            AVG4_FROM_SUMS E2,E3,E10,E11
+            HPAIR_8B 8(a1),9(a1),E10,E11
+            AVG4_BYTE E2,E3,E10,E11
             load    8(a0),E4
             pavgb   E4,E0,E0
             store   E0,8(a0)
@@ -530,23 +528,23 @@ _mc_avg_xy_16_reg:
 _MC_avg_xy_8_ammx:
             MC_PROLOG
 _mc_avg_xy_8_reg:
-            peor    E15,E15,E15
+            load    _mc_ones_01(pc),E15
             addq.l  #1,d1
             lsr.l   #1,d1
             subq.l  #1,d1
-            HSUM_8B (a1),1(a1),E8,E9
+            HPAIR_8B (a1),1(a1),E8,E9
             adda.l  d0,a1
 .loop:
-            HSUM_8B (a1),1(a1),E12,E13
-            AVG4_FROM_SUMS E8,E9,E12,E13
+            HPAIR_8B (a1),1(a1),E12,E13
+            AVG4_BYTE E8,E9,E12,E13
             load    (a0),E4
             pavgb   E4,E0,E0
             store   E0,(a0)
             adda.l  d0,a1
             adda.l  d0,a0
 
-            HSUM_8B (a1),1(a1),E8,E9
-            AVG4_FROM_SUMS E12,E13,E8,E9
+            HPAIR_8B (a1),1(a1),E8,E9
+            AVG4_BYTE E12,E13,E8,E9
             load    (a0),E4
             pavgb   E4,E0,E0
             store   E0,(a0)
@@ -554,3 +552,7 @@ _mc_avg_xy_8_reg:
             adda.l  d0,a0
             dbra    d1,.loop
             rts
+
+            cnop    0,8
+_mc_ones_01:
+            dc.l    $01010101,$01010101

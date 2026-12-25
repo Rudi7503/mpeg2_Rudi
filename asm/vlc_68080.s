@@ -81,6 +81,7 @@ _get_non_intra_block_68080:
 
 ; Register-only entry: d0=bit_buf, d1=bits, a0=bit_ptr, a1=DCTblock, a2=scan, a3=quant_matrix, d7=64
 ; Clobbers: d2-d6, a5, a6. Returns: d0/d1/a0 updated, d2 = i (last).
+            cnop    0,16
 _vlc_non_intra_reg:
             lea     _DCT_B14AC_10FAST,a6 ; combined 10-bit B14AC+B14_8+B14_10 LUT (4KB)
             moveq   #-1,d2              ; d2 = i = -1
@@ -293,6 +294,7 @@ _get_intra_block_B15_68080:
 
 ; Register-only entry: d0=bit_buf, d1=bits, a0=bit_ptr, a1=DCTblock, a2=scan, a3=quant_matrix, d7=64
 ; Clobbers: d2-d6, a5, a6. Returns: d0/d1/a0 updated.
+            cnop    0,16
 _vlc_b15_reg:
             lea     _DCT_B15_10FAST,a6  ; combined 10-bit B15_8+B15_10 LUT (4KB)
             moveq   #0,d2               ; d2 = i = 0
@@ -475,6 +477,7 @@ _get_intra_block_B14_68080:
 
 ; Register-only entry: d0=bit_buf, d1=bits, a0=bit_ptr, a1=DCTblock, a2=scan, a3=quant_matrix, d7=64
 ; Clobbers: d2-d6, a5, a6. Returns: d0/d1/a0 updated.
+            cnop    0,16
 _vlc_b14_reg:
             lea     _DCT_B14AC_10FAST,a6 ; combined 10-bit B14AC+B14_8+B14_10 LUT (4KB)
             moveq   #0,d2

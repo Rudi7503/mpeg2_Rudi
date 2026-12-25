@@ -77,6 +77,11 @@
     - **Bit-exakt verifiziert:** `test_pal_250.m2v` `FNV1a=0xFAF7A23F`, `dvd_dump_small.vob` `FNV1a=0x2882BAB4`.
     - **A6000 `test_pal_250.m2v` (`vob_bench`, `--no-crc`):** `36,78` → **`37,07 fps` (`6.743,79 ms`, `1,48×` PAL, `3,22×` vs. C-Baseline!)**.
     - **A6000 `dvd_dump_small.vob` (`vob_bench`, `--no-crc`):** `23,52` → **`23,66 fps` (`7.650,07 ms`, `0,95×` PAL)**.
+  - **Exakte 8-Byte-SIMD-`AVG4_BYTE`-MC ([mc_ammx.s](file:///D:/programmier_ordner/Apollocrossdev_windows/mpeg2_video_decoder/asm/mc_ammx.s), `2.120 B`, −698 B, `MC BRANCHES CLEAN`) + Cache-Alignment (`cnop 0,64` LUTs / `cnop 0,16` VLC-Entrys):**
+    - `mc_harness`: **16/16 `PASS memcmp==0`** (`put_xy_16`: `583` → **`425 CCC` / 7,60×, −27,1 %**, `avg_xy_16`: `677` → **`495 CCC` / 11,30×, −26,9 %**, `put_xy_8`: `174` → **`132 CCC`**, `avg_xy_8`: `191` → **`146 CCC`**).
+    - **Bit-exakt verifiziert:** `test_pal_250.m2v` `FNV1a=0xFAF7A23F`, `dvd_dump_small.vob` `FNV1a=0x2882BAB4`.
+    - **A6000 `test_pal_250.m2v` (`vob_bench`, `--no-crc`):** `37,07` → **`37,31 fps` (`6.700,01 ms`, `1,49×` PAL, `3,24×` vs. C-Baseline!)**.
+    - **A6000 `dvd_dump_small.vob` (`vob_bench`, `--no-crc`):** `23,66` → **`24,06 fps` (`7.521,96 ms`, `0,96×` PAL!)**.
   - **Backup:** `D:\programmier_ordner\Apollocrossdev_windows\mpeg2_video_decoder_backup_2026-12-25.zip` + privates GitHub-Repo `Rudi7503/mpeg2_Rudi`.
   - **`CacheClearE(691200, CACRF_ClearD)` auf A6000:** nur **`25 CCC` (`0,000 ms`)** — komplett kostenlos!
 
