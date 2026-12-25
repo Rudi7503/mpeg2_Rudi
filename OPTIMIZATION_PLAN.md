@@ -82,6 +82,10 @@
     - **Bit-exakt verifiziert:** `test_pal_250.m2v` `FNV1a=0xFAF7A23F`, `dvd_dump_small.vob` `FNV1a=0x2882BAB4`.
     - **A6000 `test_pal_250.m2v` (`vob_bench`, `--no-crc`):** `37,07` → **`37,31 fps` (`6.700,01 ms`, `1,49×` PAL, `3,24×` vs. C-Baseline!)**.
     - **A6000 `dvd_dump_small.vob` (`vob_bench`, `--no-crc`):** `23,66` → **`24,06 fps` (`7.521,96 ms`, `0,96×` PAL!)**.
+  - **Interlaced-Support (`fpfd=0`, `FRAME_PICTURE`, 4:2:0) in [slice_68080.s](file:///D:/programmier_ordner/Apollocrossdev_windows/mpeg2_video_decoder/asm/slice_68080.s) (`3.416 B` fast, `SLICE BRANCHES CLEAN`):**
+    - Kompletter `DCT_TYPE_INTERLACED`- und `MC_FIELD`-Pfad (`do_motion_fr_field` + `emit_mc_field_420`) für I-/P-/B-Frames.
+    - **Bit-exakt verifiziert:** `tests/test_interlaced_pal.m2v` `FNV1a=0x0583A6A6` (== `mpeg2_slice_c`!), `test_pal_250.m2v` `0xFAF7A23F`, `dvd_dump_small.vob` `0x2882BAB4`.
+    - **A6000 `tests/test_interlaced_pal.m2v` (`720×576`, `+ildct+ilme`, `--no-crc`):** `28,37 fps` (`3.524,57 ms`) → **`35,14 fps` (`2.845,55 ms`, +23,9 %, `1,41×` PAL!)**.
   - **Backup:** `D:\programmier_ordner\Apollocrossdev_windows\mpeg2_video_decoder_backup_2026-12-25.zip` + privates GitHub-Repo `Rudi7503/mpeg2_Rudi`.
   - **`CacheClearE(691200, CACRF_ClearD)` auf A6000:** nur **`25 CCC` (`0,000 ms`)** — komplett kostenlos!
 

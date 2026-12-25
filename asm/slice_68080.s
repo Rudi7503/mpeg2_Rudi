@@ -113,7 +113,7 @@ NB_M        macro
 ; void mpeg2_slice(mpeg2_decoder_t *decoder, int code, const uint8_t *buffer)
 _mpeg2_slice:
             movea.l 4(sp),a0            ; a0 = decoder
-            ; Fastpath check: mpeg1==0, chroma==0, pic_struct==3, fpfd==1,
+            ; Fastpath check: mpeg1==0, chroma==0, pic_struct==3 (progressive or interlaced),
             ;                 cmv==0, convert==NULL, vpext==0, coding_type in 1..3
             tst.l   O_MPEG1(a0)
             bne.s   .fallback
@@ -121,8 +121,6 @@ _mpeg2_slice:
             bne.s   .fallback
             cmpi.l  #3,O_PICSTR(a0)
             bne.s   .fallback
-            tst.l   O_FPFD(a0)
-            beq.s   .fallback
             tst.l   O_CMV(a0)
             bne.s   .fallback
             tst.l   O_CONVERT(a0)
@@ -278,8 +276,8 @@ _mpeg2_slice:
             ; get_macroblock_modes (fpfd==1, pic_struct==3, ctype in 1..3)
             move.l  O_CTYPE(a4),d4
             subq.l  #2,d4
-            bmi.s   .mb_i
-            beq.s   .mb_p
+            bmi.w   .mb_i
+            beq.w   .mb_p
             ; B_TYPE: UBITS(bit_buf, 6) * 2
             move.l  d0,d4
             rol.l   #7,d4
@@ -292,8 +290,32 @@ _mpeg2_slice:
             add.l   d5,d1
             moveq   #0,d2
             move.b  (a5),d2             ; macroblock_modes
+            tst.l   O_FPFD(a4)
+            bne.s   .mb_b_prog
+            btst    #0,d2               ; MACROBLOCK_INTRA?
+            bne.s   .mb_b_dct
+            NB_M
+            move.l  d0,d4
+            rol.l   #2,d4
+            andi.l  #3,d4               ; motion_type (2 bits)
+            lsl.l   #6,d4
+            or.w    d4,d2
+            lsl.l   #2,d0
+            addq.l  #2,d1
+            btst    #1,d2               ; MACROBLOCK_PATTERN?
+            beq.w   .mb_modes_ok
+.mb_b_dct:
+            NB_M
+            tst.l   d0
+            bpl.s   .mb_b_dct0
+            ori.w   #32,d2              ; DCT_TYPE_INTERLACED
+.mb_b_dct0:
+            add.l   d0,d0
+            addq.l  #1,d1
+            bra.w   .mb_modes_ok
+.mb_b_prog:
             ori.w   #128,d2             ; MC_FRAME (bit 7)
-            bra.s   .mb_modes_ok
+            bra.w   .mb_modes_ok
 .mb_i:
             move.l  d0,d4
             rol.l   #2,d4
@@ -306,7 +328,15 @@ _mpeg2_slice:
             add.l   d5,d1
             moveq   #0,d2
             move.b  (a5),d2
-            bra.s   .mb_modes_ok
+            tst.l   O_FPFD(a4)
+            bne.w   .mb_modes_ok
+            tst.l   d0
+            bpl.s   .mb_i_dct0
+            ori.w   #32,d2              ; DCT_TYPE_INTERLACED
+.mb_i_dct0:
+            add.l   d0,d0
+            addq.l  #1,d1
+            bra.w   .mb_modes_ok
 .mb_p:
             move.l  d0,d4
             rol.l   #6,d4
@@ -319,8 +349,35 @@ _mpeg2_slice:
             add.l   d5,d1
             moveq   #0,d2
             move.b  (a5),d2
+            tst.l   O_FPFD(a4)
+            bne.s   .mb_p_prog
+            btst    #3,d2               ; MACROBLOCK_MOTION_FORWARD?
+            beq.w   .mb_p_il_dct
+            NB_M
+            move.l  d0,d4
+            rol.l   #2,d4
+            andi.l  #3,d4               ; motion_type (2 bits)
+            lsl.l   #6,d4
+            or.w    d4,d2
+            lsl.l   #2,d0
+            addq.l  #2,d1
+.mb_p_il_dct:
+            move.w  d2,d4
+            andi.w  #3,d4               ; MB_INTRA | MB_PATTERN?
+            beq.w   .mb_p_il_done
+            NB_M
+            tst.l   d0
+            bpl.s   .mb_p_dct0
+            ori.w   #32,d2              ; DCT_TYPE_INTERLACED
+.mb_p_dct0:
+            add.l   d0,d0
+            addq.l  #1,d1
+.mb_p_il_done:
+            ori.w   #MB_FWD,d2
+            bra.s   .mb_modes_ok
+.mb_p_prog:
             btst    #3,d2               ; MACROBLOCK_MOTION_FORWARD already set?
-            beq.s   .mb_p_zero
+            beq.w   .mb_p_zero
             ori.w   #128,d2             ; MC_FRAME (bit 7)
 .mb_p_zero:
             ori.w   #MB_FWD,d2
@@ -344,7 +401,12 @@ _mpeg2_slice:
             clr.l   O_BMOTION+M_PMV11(a4)
 
             move.l  O_OFFSET(a4),d3
-            move.l  O_STRIDE(a4),-(sp)  ; save stride at (sp)
+            move.l  O_STRIDE(a4),d4
+            btst    #5,d2               ; DCT_TYPE_INTERLACED?
+            beq.s   .intra_prog_str
+            add.l   d4,d4               ; DCT_stride = stride * 2
+.intra_prog_str:
+            move.l  d4,-(sp)            ; save DCT_stride at (sp)
             movea.l O_DEST0(a4),a3
             adda.l  d3,a3               ; dest_y
 
@@ -357,9 +419,16 @@ _mpeg2_slice:
             addq.l  #8,(sp)
             moveq   #0,d3
             bsr.w   do_intra_dct
-            ; Y2
-            move.l  4(sp),d4            ; stride
-            lsl.l   #3,d4               ; stride * 8
+            ; Y2 (d2 was clobbered by do_intra_dct; compare DCT_stride vs O_STRIDE!)
+            move.l  4(sp),d4            ; DCT_stride
+            move.l  O_STRIDE(a4),d5
+            cmp.l   d5,d4               ; interlaced iff DCT_stride != stride
+            beq.s   .intra_y2_prog
+            move.l  d5,d4               ; DCT_offset = stride
+            bra.s   .intra_y2_add
+.intra_y2_prog:
+            lsl.l   #3,d4               ; DCT_offset = stride * 8
+.intra_y2_add:
             subq.l  #8,d4
             add.l   d4,(sp)
             moveq   #0,d3
@@ -394,8 +463,12 @@ _mpeg2_slice:
 
 ; ---- NON-INTRA MACROBLOCK ----
 .non_intra_mb:
-            btst    #7,d2               ; MC_FRAME (1) vs motion_zero (0)?
-            bne.s   .ni_mc_frame
+            move.w  d2,d4
+            andi.w  #$C0,d4             ; motion_type << 6 (0=zero, 64=FIELD, 128=FRAME, 192=DMV)
+            cmpi.w  #128,d4
+            beq.s   .ni_mc_frame
+            cmpi.w  #64,d4
+            beq.s   .ni_mc_field
             ; motion_zero_420: reset pmv & copy ref[0]
             move.l  d2,-(sp)
             clr.l   O_FMOTION+M_PMV00(a4)
@@ -409,6 +482,35 @@ _mpeg2_slice:
             lea     _mpeg2_mc,a5
             endc
             bsr.w   do_motion_zero
+            move.l  (sp)+,d2
+            bra.s   .no_bwd_mv
+.ni_mc_field:
+            btst    #3,d2               ; MACROBLOCK_MOTION_FORWARD?
+            beq.s   .no_fwd_mv_f
+            move.l  d2,-(sp)
+            lea     O_FMOTION(a4),a3
+            ifd     DIRECT_REG
+            lea     _mc_reg_table,a5
+            else
+            lea     _mpeg2_mc,a5
+            endc
+            bsr.w   do_motion_fr_field
+            move.l  (sp)+,d2
+.no_fwd_mv_f:
+            btst    #2,d2               ; MACROBLOCK_MOTION_BACKWARD?
+            beq.s   .no_bwd_mv
+            move.l  d2,-(sp)
+            lea     O_BMOTION(a4),a3
+            ifd     DIRECT_REG
+            lea     _mc_reg_table,a5
+            else
+            lea     _mpeg2_mc,a5
+            endc
+            btst    #3,d2
+            beq.s   .bwd_put_f
+            lea     32(a5),a5           ; avg table
+.bwd_put_f:
+            bsr.w   do_motion_fr_field
             move.l  (sp)+,d2
             bra.s   .no_bwd_mv
 .ni_mc_frame:
@@ -471,7 +573,13 @@ _mpeg2_slice:
             move.b  (a5),d2             ; d2 = cbp
 
             move.l  O_OFFSET(a4),d3
-            move.l  O_STRIDE(a4),-(sp)  ; 4(sp) = stride
+            move.l  O_STRIDE(a4),d4
+            move.l  (sp),d5             ; macroblock_modes (saved above)
+            btst    #5,d5               ; DCT_TYPE_INTERLACED?
+            beq.s   .ni_prog_str
+            add.l   d4,d4               ; DCT_stride = stride * 2
+.ni_prog_str:
+            move.l  d4,-(sp)            ; 4(sp) = DCT_stride
             movea.l O_DEST0(a4),a3
             adda.l  d3,a3
             move.l  a3,-(sp)            ; (sp) = dest_y
@@ -487,9 +595,16 @@ _mpeg2_slice:
             bsr.w   do_non_intra_dct
 .ni_no1:
             move.l  4(sp),d4
-            lsl.l   #3,d4
+            move.l  8(sp),d5            ; macroblock_modes
+            btst    #5,d5               ; DCT_TYPE_INTERLACED?
+            beq.s   .ni_y2_prog
+            move.l  O_STRIDE(a4),d4     ; DCT_offset = stride
+            bra.s   .ni_y2_add
+.ni_y2_prog:
+            lsl.l   #3,d4               ; DCT_offset = stride * 8
+.ni_y2_add:
             subq.l  #8,d4
-            add.l   d4,(sp)             ; dest_y + stride*8
+            add.l   d4,(sp)             ; dest_y + DCT_offset
             btst    #2,d2
             beq.s   .ni_no2
             bsr.w   do_non_intra_dct
@@ -1169,6 +1284,270 @@ emit_mc_420_16:
             movea.l O_DEST2(a4),a0
             adda.l  d4,a0
             moveq   #8,d1
+            move.l  d1,-(sp)
+            move.l  d0,-(sp)
+            move.l  a1,-(sp)
+            move.l  a0,-(sp)
+            movea.l (a6,d6.l),a5
+            jsr     (a5)
+            lea     16(sp),sp
+            endc
+
+            movem.l (sp)+,d0-d1/a0
+            lea     O_DCTBLK(a4),a1
+            rts
+
+; =========================================================================
+; Helper: do_motion_fr_field (a3=motion_t*, a5=mc_table*, a4=decoder, d0/d1/a0=bitstream)
+; Exact port of libmpeg2 motion_fr_field_420()
+; =========================================================================
+do_motion_fr_field:
+            movem.l d2-d3/a6,-(sp)
+            movea.l a5,a6               ; a6 = mc_table
+
+            ; ---- Field 0 (dest_field = 0) ----
+            NB_M
+            moveq   #0,d4
+            tst.l   d0
+            bpl.s   .mff_s0
+            moveq   #1,d4
+.mff_s0:
+            add.l   d0,d0
+            addq.l  #1,d1
+            move.l  d4,-(sp)            ; save src_field0
+
+            ; motion_x0
+            NB_M
+            move.l  M_FCODE0(a3),d3
+            bsr.w   do_mv_delta
+            add.l   M_PMV00(a3),d4
+            moveq   #27,d5
+            sub.l   d3,d5
+            lsl.l   d5,d4
+            asr.l   d5,d4
+            move.l  d4,M_PMV00(a3)
+            move.l  d4,-(sp)            ; save motion_x0
+
+            ; motion_y0 = (pmv[0][1] >> 1) + delta
+            NB_M
+            move.l  M_FCODE1(a3),d3
+            bsr.w   do_mv_delta
+            move.l  M_PMV01(a3),d5
+            asr.l   #1,d5
+            add.l   d5,d4
+            move.l  d4,d3               ; d3 = motion_y0
+            add.l   d4,d4
+            move.l  d4,M_PMV01(a3)      ; pmv[0][1] = motion_y0 << 1
+            move.l  (sp)+,d2            ; d2 = motion_x0
+            move.l  (sp)+,d4            ; d4 = src_field0
+            moveq   #0,d5               ; d5 = dest_field0 = 0
+            bsr.s   emit_mc_field_420
+
+            ; ---- Field 1 (dest_field = 1) ----
+            NB_M
+            moveq   #0,d4
+            tst.l   d0
+            bpl.s   .mff_s1
+            moveq   #1,d4
+.mff_s1:
+            add.l   d0,d0
+            addq.l  #1,d1
+            move.l  d4,-(sp)            ; save src_field1
+
+            ; motion_x1
+            NB_M
+            move.l  M_FCODE0(a3),d3
+            bsr.w   do_mv_delta
+            add.l   M_PMV10(a3),d4
+            moveq   #27,d5
+            sub.l   d3,d5
+            lsl.l   d5,d4
+            asr.l   d5,d4
+            move.l  d4,M_PMV10(a3)
+            move.l  d4,-(sp)            ; save motion_x1
+
+            ; motion_y1 = (pmv[1][1] >> 1) + delta
+            NB_M
+            move.l  M_FCODE1(a3),d3
+            bsr.w   do_mv_delta
+            move.l  M_PMV11(a3),d5
+            asr.l   #1,d5
+            add.l   d5,d4
+            move.l  d4,d3               ; d3 = motion_y1
+            add.l   d4,d4
+            move.l  d4,M_PMV11(a3)      ; pmv[1][1] = motion_y1 << 1
+            move.l  (sp)+,d2            ; d2 = motion_x1
+            move.l  (sp)+,d4            ; d4 = src_field1
+            moveq   #1,d5               ; d5 = dest_field1 = 1
+            bsr.s   emit_mc_field_420
+
+            movem.l (sp)+,d2-d3/a6
+            rts
+
+; d2=motion_x, d3=motion_y, d4=src_field, d5=dest_field, a3=motion_t*, a6=mc_table*, a4=decoder
+emit_mc_field_420:
+            movem.l d0-d1/a0,-(sp)
+            move.l  d4,-(sp)            ; 4(sp) = src_field
+            move.l  d5,-(sp)            ; (sp)  = dest_field
+
+            ; pos_x = 2*offset + motion_x
+            move.l  O_OFFSET(a4),d4
+            add.l   d4,d4
+            add.l   d2,d4
+            move.l  O_LIMITX(a4),d5
+            cmp.l   d5,d4
+            bls.s   .ef_xok
+            tst.l   d4
+            bpl.s   .ef_xmax
+            moveq   #0,d4
+            bra.s   .ef_xcl
+.ef_xmax:
+            move.l  d5,d4
+.ef_xcl:
+            move.l  O_OFFSET(a4),d2
+            add.l   d2,d2
+            sub.l   d4,d2
+            neg.l   d2
+.ef_xok:
+            ; pos_y = v_offset + motion_y (clamped to O_LIMITY!)
+            move.l  O_VOFFSET(a4),d5
+            add.l   d3,d5
+            move.l  O_LIMITY(a4),d6
+            cmp.l   d6,d5
+            bls.s   .ef_yok
+            tst.l   d5
+            bpl.s   .ef_ymax
+            moveq   #0,d5
+            bra.s   .ef_ycl
+.ef_ymax:
+            move.l  d6,d5
+.ef_ycl:
+            move.l  O_VOFFSET(a4),d3
+            sub.l   d5,d3
+            neg.l   d3
+.ef_yok:
+            ; xy_half = ((pos_y & 1) << 1) | (pos_x & 1)
+            move.l  d5,d6
+            andi.l  #1,d6
+            add.l   d6,d6
+            move.l  d4,d0
+            andi.l  #1,d0
+            or.l    d0,d6
+            lsl.l   #2,d6
+
+            ; ref_y = ref[0] + (pos_x >> 1) + ((pos_y & ~1) + src_field) * stride
+            lsr.l   #1,d4
+            andi.l  #-2,d5
+            add.l   4(sp),d5            ; + src_field
+            move.l  O_STRIDE(a4),d0
+            muls.l  d0,d5
+            add.l   d4,d5
+            movea.l M_REF0(a3),a1
+            adda.l  d5,a1
+
+            ; dest_y = dest[0] + dest_field * stride + offset
+            movea.l O_DEST0(a4),a0
+            adda.l  O_OFFSET(a4),a0
+            tst.l   (sp)                ; dest_field != 0?
+            beq.s   .ef_dy0
+            adda.l  d0,a0
+.ef_dy0:
+            add.l   d0,d0               ; 2 * stride
+            ifd     DIRECT_REG
+            moveq   #7,d1               ; height = 8 (8 - 1 = 7)
+            movea.l (a6,d6.l),a5
+            jsr     (a5)
+            else
+            moveq   #8,d1
+            move.l  d1,-(sp)
+            move.l  d0,-(sp)
+            move.l  a1,-(sp)
+            move.l  a0,-(sp)
+            movea.l (a6,d6.l),a5
+            jsr     (a5)
+            lea     16(sp),sp
+            endc
+
+            ; chroma motion_x /= 2, motion_y /= 2 (round toward zero)
+            tst.l   d2
+            bpl.s   .ef_mxp
+            addq.l  #1,d2
+.ef_mxp:
+            asr.l   #1,d2
+            tst.l   d3
+            bpl.s   .ef_myp
+            addq.l  #1,d3
+.ef_myp:
+            asr.l   #1,d3
+
+            ; xy_half = ((motion_y & 1) << 1) | (motion_x & 1)
+            move.l  d3,d6
+            andi.l  #1,d6
+            add.l   d6,d6
+            move.l  d2,d0
+            andi.l  #1,d0
+            or.l    d0,d6
+            lsl.l   #2,d6
+            addi.l  #16,d6              ; table[4 + xy_half]
+
+            ; offset = ((offset + motion_x) >> 1) +
+            ;          ((v_offset >> 1) + (motion_y & ~1) + src_field) * uv_stride
+            move.l  O_OFFSET(a4),d4
+            add.l   d2,d4
+            asr.l   #1,d4
+            move.l  O_VOFFSET(a4),d5
+            asr.l   #1,d5
+            andi.l  #-2,d3
+            add.l   d3,d5
+            add.l   4(sp),d5            ; + src_field
+            move.l  O_UVSTRIDE(a4),d0
+            muls.l  d0,d5
+            add.l   d4,d5               ; d5 = chroma ref offset
+
+            move.l  O_OFFSET(a4),d4
+            lsr.l   #1,d4               ; d4 = chroma dest offset
+            tst.l   (sp)                ; dest_field != 0?
+            beq.s   .ef_duv0
+            add.l   d0,d4
+.ef_duv0:
+            add.l   d0,d0               ; 2 * uv_stride
+            addq.l  #8,sp               ; pop dest_field, src_field
+
+            ; U block (height=4)
+            movea.l M_REF0+4(a3),a1
+            adda.l  d5,a1
+            movea.l O_DEST1(a4),a0
+            adda.l  d4,a0
+            ifd     DIRECT_REG
+            move.l  d0,d2
+            move.l  d4,d3
+            moveq   #3,d1               ; height = 4 (4 - 1 = 3)
+            movea.l (a6,d6.l),a5
+            jsr     (a5)
+            ; V block (height=4)
+            move.l  d2,d0
+            movea.l M_REF0+8(a3),a1
+            adda.l  d5,a1
+            movea.l O_DEST2(a4),a0
+            adda.l  d3,a0
+            moveq   #3,d1
+            movea.l (a6,d6.l),a5
+            jsr     (a5)
+            else
+            moveq   #4,d1
+            move.l  d1,-(sp)
+            move.l  d0,-(sp)
+            move.l  a1,-(sp)
+            move.l  a0,-(sp)
+            movea.l (a6,d6.l),a5
+            jsr     (a5)
+            lea     16(sp),sp
+            ; V block (height=4)
+            movea.l M_REF0+8(a3),a1
+            adda.l  d5,a1
+            movea.l O_DEST2(a4),a0
+            adda.l  d4,a0
+            moveq   #4,d1
             move.l  d1,-(sp)
             move.l  d0,-(sp)
             move.l  a1,-(sp)
