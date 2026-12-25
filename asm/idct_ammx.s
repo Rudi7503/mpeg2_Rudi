@@ -172,14 +172,6 @@ idct_2d_core_d1_known:
             load    40(a0),E10
             load    48(a0),E3
             load    56(a0),E11
-            load    64(a0),E4
-            load    72(a0),E12
-            load    80(a0),E5
-            load    88(a0),E13
-            load    96(a0),E6
-            load    104(a0),E14
-            load    112(a0),E7
-            load    120(a0),E15
 
             peor    E23,E23,E23
             store   E23,0(a0)
@@ -190,6 +182,17 @@ idct_2d_core_d1_known:
             store   E23,40(a0)
             store   E23,48(a0)
             store   E23,56(a0)
+
+            tst.l   d1
+            beq.s   .core_r2_zero
+            load    64(a0),E4
+            load    72(a0),E12
+            load    80(a0),E5
+            load    88(a0),E13
+            load    96(a0),E6
+            load    104(a0),E14
+            load    112(a0),E7
+            load    120(a0),E15
             store   E23,64(a0)
             store   E23,72(a0)
             store   E23,80(a0)
@@ -198,6 +201,7 @@ idct_2d_core_d1_known:
             store   E23,104(a0)
             store   E23,112(a0)
             store   E23,120(a0)
+.core_r2_zero:
 
             ; Row Pass 1: rows 0..3 -> E16..E23
             transhi E0-E3,E16:E17
@@ -212,7 +216,7 @@ idct_2d_core_d1_known:
 
             ; Skip Row Pass 2 if rows 4..7 were all zero!
             tst.l   d1
-            beq.w   .skip_row2
+            beq.w   .core_clear_r2
 
             ; Row Pass 2: rows 4..7 -> E16..E23
             transhi E4-E7,E16:E17
@@ -224,6 +228,17 @@ idct_2d_core_d1_known:
             translo E16-E19,E6:E7
             transhi E20-E23,E12:E13
             translo E20-E23,E14:E15
+            bra.s   .skip_row2
+
+.core_clear_r2:
+            peor    E4,E4,E4
+            peor    E5,E5,E5
+            peor    E6,E6,E6
+            peor    E7,E7,E7
+            peor    E12,E12,E12
+            peor    E13,E13,E13
+            peor    E14,E14,E14
+            peor    E15,E15,E15
 
 .skip_row2:
             IDCT_1D_COL E0,E1,E2,E3,E4,E5,E6,E7
@@ -396,14 +411,6 @@ _idct_add_reg:
             load    40(a0),E10
             load    48(a0),E3
             load    56(a0),E11
-            load    64(a0),E4
-            load    72(a0),E12
-            load    80(a0),E5
-            load    88(a0),E13
-            load    96(a0),E6
-            load    104(a0),E14
-            load    112(a0),E7
-            load    120(a0),E15
 
             peor    E23,E23,E23
             store   E23,0(a0)
@@ -414,6 +421,17 @@ _idct_add_reg:
             store   E23,40(a0)
             store   E23,48(a0)
             store   E23,56(a0)
+
+            tst.l   d1
+            beq.s   .add_r2_zero
+            load    64(a0),E4
+            load    72(a0),E12
+            load    80(a0),E5
+            load    88(a0),E13
+            load    96(a0),E6
+            load    104(a0),E14
+            load    112(a0),E7
+            load    120(a0),E15
             store   E23,64(a0)
             store   E23,72(a0)
             store   E23,80(a0)
@@ -422,6 +440,7 @@ _idct_add_reg:
             store   E23,104(a0)
             store   E23,112(a0)
             store   E23,120(a0)
+.add_r2_zero:
 
             transhi E0-E3,E16:E17
             translo E0-E3,E18:E19
@@ -434,7 +453,7 @@ _idct_add_reg:
             translo E20-E23,E10:E11
 
             tst.l   d1
-            beq.w   .add_skip_row2
+            beq.w   .add_clear_r2
 
             transhi E4-E7,E16:E17
             translo E4-E7,E18:E19
@@ -445,6 +464,17 @@ _idct_add_reg:
             translo E16-E19,E6:E7
             transhi E20-E23,E12:E13
             translo E20-E23,E14:E15
+            bra.s   .add_skip_row2
+
+.add_clear_r2:
+            peor    E4,E4,E4
+            peor    E5,E5,E5
+            peor    E6,E6,E6
+            peor    E7,E7,E7
+            peor    E12,E12,E12
+            peor    E13,E13,E13
+            peor    E14,E14,E14
+            peor    E15,E15,E15
 
 .add_skip_row2:
             IDCT_1D_COL E0,E1,E2,E3,E4,E5,E6,E7

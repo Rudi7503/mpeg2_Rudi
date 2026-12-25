@@ -109,22 +109,19 @@ _vlc_non_intra_reg:
             bge.w   .ni_slow_or_done
 
 .normal_code:
-            moveq   #0,d4
-            move.b  (a2,d2.l),d4        ; j = scan[i]
+            move.b  (a2,d2.l),d4        ; j = scan[i] (upper 24 bits of d4 are already 0!)
             moveq   #0,d5
             move.b  2(a5),d5            ; tab->len
+            add.l   d4,d4               ; j * 2 (hides d5 load latency)
             lsl.l   d5,d0               ; bit_buf <<= tab->len
+            move.w  (a3,d4.l),d6        ; quant_matrix[j] (issued early!)
             addq.l  #1,d5
             add.l   d5,d1               ; bits += tab->len + 1
-
             moveq   #0,d5
             move.b  1(a5),d5            ; tab->level
             add.l   d5,d5
             addq.l  #1,d5               ; 2 * tab->level + 1
-            add.l   d4,d4               ; j * 2
-            moveq   #0,d6
-            move.w  (a3,d4.l),d6
-            mulu.w  d6,d5               ; (2*level+1) * quant_matrix[j]
+            mulu.w  d6,d5               ; (2*level+1) * quant_matrix[j] (d6 upper ignored)
             lsr.l   #1,d5               ; (>>5)<<4 == (>>1)&~15
             andi.w  #$FFF0,d5
             cmpi.l  #32752,d5           ; fast saturate check (2047 << 4)
@@ -144,7 +141,7 @@ _vlc_non_intra_reg:
             or.l    d4,d0
             moveq   #16,d4
             sub.l   d4,d1
-            bra.w   .loop
+            bra.s   .loop
 .n_sat_slow:
             tst.l   d0
             bmi.s   .n_sat_neg
@@ -314,20 +311,17 @@ _vlc_b15_reg:
             bge.s   .b15_slow_or_done
 
 .b15_normal:
-            moveq   #0,d4
-            move.b  (a2,d2.l),d4        ; j = scan[i]
+            move.b  (a2,d2.l),d4        ; j = scan[i] (upper 24 bits of d4 are already 0!)
             moveq   #0,d5
             move.b  2(a5),d5            ; tab->len
+            add.l   d4,d4               ; j * 2
             lsl.l   d5,d0
+            move.w  (a3,d4.l),d6        ; quant_matrix[j] (issued early!)
             addq.l  #1,d5
             add.l   d5,d1               ; bits += tab->len + 1
-
             moveq   #0,d5
             move.b  1(a5),d5            ; tab->level
-            add.l   d4,d4               ; j * 2
-            moveq   #0,d6
-            move.w  (a3,d4.l),d6
-            mulu.w  d6,d5               ; tab->level * quant_matrix[j]
+            mulu.w  d6,d5               ; tab->level * quant_matrix[j] (d6 upper ignored)
             andi.w  #$FFF0,d5           ; (>>4)<<4 == &~15
             cmpi.l  #32752,d5           ; fast saturate check (2047 << 4)
             bhi.s   .b15_sat_slow
@@ -346,7 +340,7 @@ _vlc_b15_reg:
             or.l    d4,d0
             moveq   #16,d4
             sub.l   d4,d1
-            bra.w   .b15_loop
+            bra.s   .b15_loop
 .b15_sat_slow:
             tst.l   d0
             bmi.s   .b15_nsat_neg
@@ -499,20 +493,17 @@ _vlc_b14_reg:
             bge.w   .b14_slow_or_done
 
 .b14_normal:
-            moveq   #0,d4
-            move.b  (a2,d2.l),d4
+            move.b  (a2,d2.l),d4        ; j = scan[i] (upper 24 bits of d4 are already 0!)
             moveq   #0,d5
             move.b  2(a5),d5
+            add.l   d4,d4               ; j * 2
             lsl.l   d5,d0
+            move.w  (a3,d4.l),d6        ; quant_matrix[j] (issued early!)
             addq.l  #1,d5
             add.l   d5,d1
-
             moveq   #0,d5
             move.b  1(a5),d5
-            add.l   d4,d4
-            moveq   #0,d6
-            move.w  (a3,d4.l),d6
-            mulu.w  d6,d5
+            mulu.w  d6,d5               ; tab->level * quant_matrix[j] (d6 upper ignored)
             andi.w  #$FFF0,d5           ; (>>4)<<4 == &~15
             cmpi.l  #32752,d5           ; fast saturate check (2047 << 4)
             bhi.s   .b14_sat_slow
@@ -531,7 +522,7 @@ _vlc_b14_reg:
             or.l    d4,d0
             moveq   #16,d4
             sub.l   d4,d1
-            bra.w   .b14_loop
+            bra.s   .b14_loop
 .b14_sat_slow:
             tst.l   d0
             bmi.s   .b14_nsat_neg
