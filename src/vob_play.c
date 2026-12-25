@@ -119,7 +119,7 @@ int main(int argc, char **argv) {
 
     const char *path = argv[1];
     int use_display = 1, use_audio = 1, use_sync = 1;
-    int predecode_target = 10;
+    int predecode_target = 50;
     for (int i = 2; i < argc; i++) {
         if (strcmp(argv[i], "--no-display") == 0) use_display = 0;
         else if (strcmp(argv[i], "--no-audio") == 0) use_audio = 0;
@@ -127,7 +127,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--predecode") == 0 && i + 1 < argc) {
             predecode_target = atoi(argv[++i]);
             if (predecode_target < 1) predecode_target = 1;
-            if (predecode_target > 16) predecode_target = 16;
+            if (predecode_target > 64) predecode_target = 64;
         }
     }
 
@@ -223,10 +223,11 @@ int main(int argc, char **argv) {
     uint64_t dt_sum = 0;
     int ring_min = 999;
 
-    /* Pre-decoded YUV422 ring buffer (32-byte aligned FastRAM) */
-    int ring_size = (predecode_target > 12) ? predecode_target : 12;
-    uint8_t *ring_alloc[16];
-    uint8_t *ring_buf[16];
+    /* Pre-decoded YUV422 ring buffer (64-byte aligned FastRAM) */
+    int ring_size = (predecode_target > 12) ? (predecode_target + 2) : 12;
+    if (ring_size > 64) ring_size = 64;
+    uint8_t *ring_alloc[64];
+    uint8_t *ring_buf[64];
     memset(ring_alloc, 0, sizeof(ring_alloc));
     memset(ring_buf, 0, sizeof(ring_buf));
     int ring_rd = 0, ring_wr = 0, ring_count = 0;
