@@ -77,8 +77,14 @@ _MC_put_o_16_ammx:
 _mc_put_o_16_reg:
             exg     a0,a1               ; a0 = ref (src), a1 = dest (dst)
             subi.l  #16,d0              ; (a0)+/(a1)+ already advance by 16
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1               ; pairs of rows (height is 8 or 16)
 .loop:
             dc.w    $0ed8,$5419         ; AMMX MOVE16 (a0)+,(a1)+ (16B, unaligned-safe)
+            adda.l  d0,a0
+            adda.l  d0,a1
+            dc.w    $0ed8,$5419         ; AMMX MOVE16 (a0)+,(a1)+
             adda.l  d0,a0
             adda.l  d0,a1
             dbra    d1,.loop
@@ -87,9 +93,16 @@ _mc_put_o_16_reg:
 _MC_put_o_8_ammx:
             MC_PROLOG
 _mc_put_o_8_reg:
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1
 .loop:
             load    (a1),E0
             store   E0,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            load    (a1),E1
+            store   E1,(a0)
             adda.l  d0,a1
             adda.l  d0,a0
             dbra    d1,.loop
@@ -99,6 +112,9 @@ _mc_put_o_8_reg:
 _MC_avg_o_16_ammx:
             MC_PROLOG
 _mc_avg_o_16_reg:
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1
 .loop:
             load    (a1),E0
             load    8(a1),E1
@@ -110,17 +126,38 @@ _mc_avg_o_16_reg:
             store   E1,8(a0)
             adda.l  d0,a1
             adda.l  d0,a0
+
+            load    (a1),E4
+            load    8(a1),E5
+            load    (a0),E6
+            load    8(a0),E7
+            pavgb   E6,E4,E4
+            pavgb   E7,E5,E5
+            store   E4,(a0)
+            store   E5,8(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
             dbra    d1,.loop
             rts
 
 _MC_avg_o_8_ammx:
             MC_PROLOG
 _mc_avg_o_8_reg:
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1
 .loop:
             load    (a1),E0
             load    (a0),E1
             pavgb   E1,E0,E0
             store   E0,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+
+            load    (a1),E2
+            load    (a0),E3
+            pavgb   E3,E2,E2
+            store   E2,(a0)
             adda.l  d0,a1
             adda.l  d0,a0
             dbra    d1,.loop
@@ -130,6 +167,9 @@ _mc_avg_o_8_reg:
 _MC_put_x_16_ammx:
             MC_PROLOG
 _mc_put_x_16_reg:
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1
 .loop:
             load    (a1),E0
             load    1(a1),E1
@@ -141,17 +181,38 @@ _mc_put_x_16_reg:
             store   E2,8(a0)
             adda.l  d0,a1
             adda.l  d0,a0
+
+            load    (a1),E4
+            load    1(a1),E5
+            load    8(a1),E6
+            load    9(a1),E7
+            pavgb   E5,E4,E4
+            pavgb   E7,E6,E6
+            store   E4,(a0)
+            store   E6,8(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
             dbra    d1,.loop
             rts
 
 _MC_put_x_8_ammx:
             MC_PROLOG
 _mc_put_x_8_reg:
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1
 .loop:
             load    (a1),E0
             load    1(a1),E1
             pavgb   E1,E0,E0
             store   E0,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+
+            load    (a1),E2
+            load    1(a1),E3
+            pavgb   E3,E2,E2
+            store   E2,(a0)
             adda.l  d0,a1
             adda.l  d0,a0
             dbra    d1,.loop
@@ -161,19 +222,37 @@ _mc_put_x_8_reg:
 _MC_avg_x_16_ammx:
             MC_PROLOG
 _mc_avg_x_16_reg:
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1
 .loop:
             load    (a1),E0
             load    1(a1),E1
             load    8(a1),E2
             load    9(a1),E3
-            pavgb   E1,E0,E0
-            pavgb   E3,E2,E2
             load    (a0),E4
             load    8(a0),E5
+            pavgb   E1,E0,E0
+            pavgb   E3,E2,E2
             pavgb   E4,E0,E0
             pavgb   E5,E2,E2
             store   E0,(a0)
             store   E2,8(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+
+            load    (a1),E6
+            load    1(a1),E7
+            load    8(a1),E8
+            load    9(a1),E9
+            load    (a0),E10
+            load    8(a0),E11
+            pavgb   E7,E6,E6
+            pavgb   E9,E8,E8
+            pavgb   E10,E6,E6
+            pavgb   E11,E8,E8
+            store   E6,(a0)
+            store   E8,8(a0)
             adda.l  d0,a1
             adda.l  d0,a0
             dbra    d1,.loop
@@ -182,13 +261,25 @@ _mc_avg_x_16_reg:
 _MC_avg_x_8_ammx:
             MC_PROLOG
 _mc_avg_x_8_reg:
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1
 .loop:
             load    (a1),E0
             load    1(a1),E1
-            pavgb   E1,E0,E0
             load    (a0),E2
+            pavgb   E1,E0,E0
             pavgb   E2,E0,E0
             store   E0,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+
+            load    (a1),E3
+            load    1(a1),E4
+            load    (a0),E5
+            pavgb   E4,E3,E3
+            pavgb   E5,E3,E3
+            store   E3,(a0)
             adda.l  d0,a1
             adda.l  d0,a0
             dbra    d1,.loop
