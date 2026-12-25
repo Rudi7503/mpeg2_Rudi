@@ -98,7 +98,8 @@
       - **Idee #1 (Deferred 4-wide AMMX-Dequant):** technisch über `pmulh E0,E1,E2` machbar, verliert aber 5 Bit Genauigkeit gegenüber `(2*level+1)*q>>1` (nicht bit-exakt `0x2882BAB4`) → vorerst verworfen für bit-exakten Pfad.
     - **Idee #2 (`level == 1`-Fastpath ohne `mulu.w`):** `7.594 ms` VOB / `6.849 ms` PAL / `2.903 ms` IL → langsamer als `mulu.w` (Branch-Overhead) → verworfen.
     - **Idee #3 (`vob_play --fast-b`, alle B-Frames skippen):** eingebaut in [vob_play.c](file:///D:/programmier_ordner/Apollocrossdev_windows/mpeg2_video_decoder/src/vob_play.c) — `dvd_dump_small.vob`: `60` I-/P-Frames (`+120 B-skipped`) in **`2.212,95 ms` → `27,11 fps shown`**, `dt_avg=36,4 ms`, `>60ms: 6` (vs. `52,0 ms` / `>60ms: 33`).
-    - **Idee #4 (`yuv420_to_yuv422_ammx` isoliert, `720×480`):** **`561.608 CCC/Frame` (`5,673 ms/Frame` @ 99 MHz)** → erklärt den Live-Gap in `vob_play`: `41,8 ms` Decode + `5,7 ms` YUV422 + `4,5 ms` AC-3 = **`52,0 ms/Frame` (`19,23 fps`)**.
+    - **Idee #4 (`yuv420_to_yuv422_ammx` isoliert, `720×480`):** `561.608 CCC/Frame` (`5,673 ms/Frame`) → **2-Row-Fused `yuv2saga_ammx.s` (`618 B`, `YUV BRANCHES CLEAN`, `PASS memcmp==0`):** **`503.451 CCC/Frame` (`5,085 ms/Frame`, −10,4 % / −58,2K CCC/Frame!)**.
+      - **`vob_play` live (`dvd_dump_small.vob`):** `4.992,07 ms` (`19,23 fps shown`) → **`4.969,48 ms` (`19,32 fps shown`, `dt_avg=51,8 ms`, `vbls=284`)**.
     - **VLC-Statistik (`dvd_dump_small.vob`, `276.857` Blöcke / `3,79M` Non-Intra-AC):** `avg=13,69/blk`, `first=1s: 40,8 %`, `11s+11s: 16,3 %` (`619.627`×), `11s+EOB: 2,0 %`, `len=2: 52,3 %`, `3: 17,6 %`, `4: 18,3 %`, `5: 11,8 %`.
     - **Weitere verworfene VLC-Tests:** `11s/EOB`-Branch-Bypass (`+121 ms` VOB, `+136 ms` PAL — 50/50-Münzwurf!), sprungfreies `subx.l`-Vorzeichen (`+57 ms` VOB, `+69 ms` PAL).
   - **Backup:** `D:\programmier_ordner\Apollocrossdev_windows\mpeg2_video_decoder_backup_2026-12-25.zip` + privates GitHub-Repo `Rudi7503/mpeg2_Rudi`.
