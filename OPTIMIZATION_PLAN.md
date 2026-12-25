@@ -86,6 +86,21 @@
     - Kompletter `DCT_TYPE_INTERLACED`- und `MC_FIELD`-Pfad (`do_motion_fr_field` + `emit_mc_field_420`) für I-/P-/B-Frames.
     - **Bit-exakt verifiziert:** `tests/test_interlaced_pal.m2v` `FNV1a=0x0583A6A6` (== `mpeg2_slice_c`!), `test_pal_250.m2v` `0xFAF7A23F`, `dvd_dump_small.vob` `0x2882BAB4`.
     - **A6000 `tests/test_interlaced_pal.m2v` (`720×576`, `+ildct+ilme`, `--no-crc`):** `28,37 fps` (`3.524,57 ms`) → **`35,14 fps` (`2.845,55 ms`, +23,9 %, `1,41×` PAL!)**.
+  - **Out-of-the-Box- & `MOVEC CCC`-Hardware-Messreihe auf A6000 (protokolliert):**
+    - **`addr_bench` / `ft_bench` (`MOVEC CCC,d0`, 50.000 iters):**
+      - `move.w (a3,d4.l),d6`: **`1,00 CCC`** (`.w`: `1,04 CCC`, `lea+move.w`: `1,25 CCC`)
+      - `add.l d6,d5` (seriell): **`1,00 CCC`**
+      - `mulu.w d6,d5` (seriell): **`3,20 CCC`**
+      - `FAST_TAB`: `swap; lsr.w #4; andi.w #$FFC; lea.w` **`7,00–7,03 CCC`** vs. `moveq/lsr.l/lsl.l` `7,00 CCC` (isoliert) / im echten Loop `swap` schneller wegen `d5`-Konflikt (`7.577` vs. `7.596 ms` VOB, `6.718` vs. `6.761 ms` PAL)
+    - **AMMX-Register-MUL-Check auf echtem Silizium:**
+      - **`pmulh E0,E1,E2`** (ohne `.w`): funktioniert nativ als 4-wide signed `(a*b)>>16` (`16384*100>>16=25`, `32767*1000>>16=499`, `16384*-400>>16=-100`).
+      - **`pmula E0,E1,E2`**: ist 8-Bit-Byte/Alpha (`1000,100 -> 233`), **kein** 16-Bit-MAC.
+      - **Idee #1 (Deferred 4-wide AMMX-Dequant):** technisch über `pmulh E0,E1,E2` machbar, verliert aber 5 Bit Genauigkeit gegenüber `(2*level+1)*q>>1` (nicht bit-exakt `0x2882BAB4`) → vorerst verworfen für bit-exakten Pfad.
+    - **Idee #2 (`level == 1`-Fastpath ohne `mulu.w`):** `7.594 ms` VOB / `6.849 ms` PAL / `2.903 ms` IL → langsamer als `mulu.w` (Branch-Overhead) → verworfen.
+    - **Idee #3 (`vob_play --fast-b`, alle B-Frames skippen):** eingebaut in [vob_play.c](file:///D:/programmier_ordner/Apollocrossdev_windows/mpeg2_video_decoder/src/vob_play.c) — `dvd_dump_small.vob`: `60` I-/P-Frames (`+120 B-skipped`) in **`2.212,95 ms` → `27,11 fps shown`**, `dt_avg=36,4 ms`, `>60ms: 6` (vs. `52,0 ms` / `>60ms: 33`).
+    - **Idee #4 (`yuv420_to_yuv422_ammx` isoliert, `720×480`):** **`561.608 CCC/Frame` (`5,673 ms/Frame` @ 99 MHz)** → erklärt den Live-Gap in `vob_play`: `41,8 ms` Decode + `5,7 ms` YUV422 + `4,5 ms` AC-3 = **`52,0 ms/Frame` (`19,23 fps`)**.
+    - **VLC-Statistik (`dvd_dump_small.vob`, `276.857` Blöcke / `3,79M` Non-Intra-AC):** `avg=13,69/blk`, `first=1s: 40,8 %`, `11s+11s: 16,3 %` (`619.627`×), `11s+EOB: 2,0 %`, `len=2: 52,3 %`, `3: 17,6 %`, `4: 18,3 %`, `5: 11,8 %`.
+    - **Weitere verworfene VLC-Tests:** `11s/EOB`-Branch-Bypass (`+121 ms` VOB, `+136 ms` PAL — 50/50-Münzwurf!), sprungfreies `subx.l`-Vorzeichen (`+57 ms` VOB, `+69 ms` PAL).
   - **Backup:** `D:\programmier_ordner\Apollocrossdev_windows\mpeg2_video_decoder_backup_2026-12-25.zip` + privates GitHub-Repo `Rudi7503/mpeg2_Rudi`.
   - **`CacheClearE(691200, CACRF_ClearD)` auf A6000:** nur **`25 CCC` (`0,000 ms`)** — komplett kostenlos!
 

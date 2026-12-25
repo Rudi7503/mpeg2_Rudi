@@ -111,19 +111,20 @@ static uint64_t get_time_us(void) {
 
 int main(int argc, char **argv) {
     if (argc < 2) {
-        printf("Usage: %s <file.vob|file.m2v> [--no-display] [--no-audio] [--no-sync] [--predecode N]\n", argv[0]);
+        printf("Usage: %s <file.vob|file.m2v> [--no-display] [--no-audio] [--no-sync] [--fast-b] [--predecode N]\n", argv[0]);
         return 1;
     }
 
     timer_init();
 
     const char *path = argv[1];
-    int use_display = 1, use_audio = 1, use_sync = 1;
+    int use_display = 1, use_audio = 1, use_sync = 1, fast_b = 0;
     int predecode_target = 50;
     for (int i = 2; i < argc; i++) {
         if (strcmp(argv[i], "--no-display") == 0) use_display = 0;
         else if (strcmp(argv[i], "--no-audio") == 0) use_audio = 0;
         else if (strcmp(argv[i], "--no-sync") == 0) use_sync = 0;
+        else if (strcmp(argv[i], "--fast-b") == 0) fast_b = 1;
         else if (strcmp(argv[i], "--predecode") == 0 && i + 1 < argc) {
             predecode_target = atoi(argv[++i]);
             if (predecode_target < 1) predecode_target = 1;
@@ -334,9 +335,9 @@ int main(int argc, char **argv) {
             case STATE_PICTURE:
                 got_frame = 0;
                 skip_this_pic = 0;
-                if (started && use_sync && skip_b_frames && info->current_picture &&
+                if ((fast_b || (started && use_sync && skip_b_frames)) && info->current_picture &&
                     (info->current_picture->flags & PIC_MASK_CODING_TYPE) == PIC_FLAG_CODING_TYPE_B) {
-                    if (ring_count <= 2) {
+                    if (fast_b || ring_count <= 2) {
                         mpeg2_skip(dec, 1);
                         skip_this_pic = 1;
                         skipped_b++;
