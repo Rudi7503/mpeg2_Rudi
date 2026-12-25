@@ -132,7 +132,8 @@
   - **A6000 `dvd_dump_small.vob`:** `7.363` → **`7.170 ms` (`24,58` → `25,24 fps`, −193 ms / +2,7%, 1,01× PAL!)**.
   - **A6000 `test_pal_250.m2v`:** `6.570` → **`6.093 ms` (`38,05` → `41,03 fps`, −477 ms / +7,8%, 1,64× PAL, 3,56× vs. C-Baseline!)**.
   - **A6000 `test_interlaced_pal.m2v`:** `2.785` → **`2.594 ms` (`35,90` → `38,54 fps`, −191 ms / +7,4%, 1,54× PAL!)**.
-- [ ] **6.4** `idct_ammx.s` / `vlc_68080.s`: Mismatch/Sparse-Fix (`IDCT_COPY` DC-only, Wegfall 16× `or.l`-Scan) + `IDCT_ADD` `STORE_ADD_ROW`-Pipelining.
+- [ ] **6.4** `idct_ammx.s` / `vlc_68080.s`: Mismatch/Sparse-Fix (`IDCT_COPY` DC-only, Wegfall 16× `or.l`-Scan).
+  - *(Verworfen: 4-Zeilen-gebatchtes `ADD_4ROWS` in `idct_ammx.s` war zwar bit-exakt, aber auf allen 3 Clips langsamer: `+127 ms` VOB [`7.297 ms`], `+87 ms` PAL [`6.180 ms`], `+29 ms` IL [`2.623 ms`] — weil `dest` nach MC bereits heiß im 68080 L1-D-Cache liegt und `(a1,d0.l)` + doppeltes `adda.l` nur Zusatz-Zyklen kosten! Sauber revertiert.)*
 - [ ] **6.5** `slice_68080.s` / `vlc_68080.s`: MBA=1 Fastpath, `Intra DC`-Straffung & VLC `B14/NI` `lt02`-Tuning.
 
 ## Vorgemerkte spätere Phasen
