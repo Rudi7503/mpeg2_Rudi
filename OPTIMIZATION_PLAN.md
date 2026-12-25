@@ -140,6 +140,10 @@
   - *(Verworfen: 4-Zeilen-gebatchtes `ADD_4ROWS` in `idct_ammx.s` war zwar bit-exakt, aber auf allen 3 Clips langsamer: `+127 ms` VOB [`7.297 ms`], `+87 ms` PAL [`6.180 ms`], `+29 ms` IL [`2.623 ms`] — weil `dest` nach MC bereits heiß im 68080 L1-D-Cache liegt und `(a1,d0.l)` + doppeltes `adda.l` nur Zusatz-Zyklen kosten! Sauber revertiert.)*
 - [x] **6.5** `slice_68080.s` / `vlc_68080.s`: Geprüft & vermessen.
   - *(Verworfen: `MBA=1` Single-Bit-Fastpath in `slice_68080.s` (+12 B) war zwar bit-exakt, aber auf allen 3 Clips leicht langsamer: `+44 ms` VOB [`7.075 ms`], `+62 ms` PAL [`6.068 ms`], `+16 ms` IL [`2.576 ms`] — Branch-Mispredict/Alignment-Shift. Sauber revertiert!)*
+- [x] **Live-`vob_play` nach Phase 6.1–6.4 (A6000 verifiziert, PiP1 YUV422 + Arne DMA):**
+  - `dvd_dump_small.vob` (AC-3): `19,33` → **`25,23 fps shown` (+30,5 %)**, `131` shown / **`49`** B-skipped (vorher `96` / `84`), `dt_avg` `51,7` → **`39,4 ms`**, `dt_max` `110,7` → **`93,6 ms`**.
+  - `dvd_dump_small.vob --fast-b`: **`30,42 fps shown`**, `>60ms: 3` (vorher `6`), `dt_max` `96,9` → **`82,1 ms`**, `ring_min=38`.
+  - `test_pal_av.vob` (MP2): **`25,13 fps shown`**, `0` Drops, `dt_min=25,7 ms`, `dt_max=54,3 ms`, `>60ms: 0`, `ring_min=48`.
 
 ## Vorgemerkte spätere Phasen
 - [ ] **Phase 7:** AC-3-Audio-Optimierung in `mpega_rudi_combo` (`9,8%` Live-Anteil auf `dvd_dump`).
