@@ -104,9 +104,26 @@
     - **Weitere verworfene VLC-Tests:** `11s/EOB`-Branch-Bypass (`+121 ms` VOB, `+136 ms` PAL — 50/50-Münzwurf!), sprungfreies `subx.l`-Vorzeichen (`+57 ms` VOB, `+69 ms` PAL).
   - **Backup:** `D:\programmier_ordner\Apollocrossdev_windows\mpeg2_video_decoder_backup_2026-12-25.zip` + privates GitHub-Repo `Rudi7503/mpeg2_Rudi`.
   - **`CacheClearE(691200, CACRF_ClearD)` auf A6000:** nur **`25 CCC` (`0,000 ms`)** — komplett kostenlos!
+  - **Feingranulares 38-Bucket-CCC-Tiefenprofil + Live-`vob_play`-Profil (`tools/deep_prof/baseline_2026-12-25.txt`, `DIRECT_REG=1`, alle 3 CRCs bit-exakt, `-0,03%..+1,02%` Fehler vs. uninstrumentiert):**
+    - **`dvd_dump_small.vob` (`41,94 ms/f`, `23,84 fps`):** VLC rein **38,6%** (`NI 27,6%`, `B15 11,0%`), IDCT **30,8%** (`Add 19,0%`, `Copy 11,8%`), MC gesamt **18,4%** (`Kernels 13,8%`, `Setup+Clamp 3,7%`, `MV 0,9%`), Slice-Control/DC/Glue **7,0%**, `decode.c` **5,1%** (`copy_chunk 4,8%`).
+    - **`test_pal_250.m2v` (`27,38 ms/f`, `36,52 fps`):** VLC rein **44,2%** (`NI 36,6%`, `B14 7,6%`), MC gesamt **23,2%** (`Kernels 16,5%`, `Setup+Clamp 6,1%`, `MV 0,6%`), IDCT **19,5%** (`Add 10,5%`, `Copy 9,0%`), `decode.c` **6,7%** (`copy_chunk 6,1%`), Slice-Control/DC/Glue **6,4%**.
+    - **`test_interlaced_pal.m2v` (`29,01 ms/f`, `34,47 fps`):** VLC rein **45,5%**, MC gesamt **22,2%**, IDCT **18,8%**, `decode.c` **7,2%** (`copy_chunk 6,6%`), Slice-Control/DC/Glue **6,3%**.
+    - **5 Hauptbefunde:** (1) `vob_play.c` Z.217 `ring_count >= 5` blockiert 50-Frame-Ring für `1,34 s`! (2) `copy_chunk`/`skip_chunk` kostet `4,8%–6,6%` + `1,74 ms` pro B-Skip. (3) Mismatch-Bit `dest[63]^=16` hemmt IDCT `dc-only` (`0%`) & `r2=0` (`1,3%–3,8%`). (4) 67% Skipped-MBs auf PAL treiben `MC Setup+Clamp` (`6,1%`) + `put_o_8` (`7,3%`). (5) Live-Audio: AC-3 = `1,51 ms/f` (`9,8%`), MP2 = `1,02 ms/f` (`4,3%`), `CacheClearE` = `0,00 ms`.
 
 ## Phase 4: DVD-Player (.VOB A/V-Sync)
 - [x] `src/demux_ps.c`: 2048-Byte `.VOB`-Pack-Parser (`0xE0` Video, `0xBD`/`0x80..0x87` AC-3, `0xC0..0xDF` MP2, `0xA0..0xA7` LPCM, 33-Bit-PTS).
   - Verifiziert an `tests/dvd_dump_small.vob`: `2560 Packs`, `video=4.988.299 B`, `AC-3 (0x83) 181.436 B`, `A/V offset=-83 ms`.
 - [x] `src/vob_play.c`: `LIBS:mpega.library` v2.7 (`AC-3 48 kHz 2ch 192 kbps`, `378 Frames / 290.304 Samples` in Lockstep mit `181 Video-Frames`) + SAGA PiP1 YUV422 (`11,30 fps` inkl. AC-3 + PiP1 auf A6000).
 - [x] `src/audio_arne.c`: SAGA Arne DMA Double-Buffer (`48 kHz` 16-Bit Stereo, auf A6000 verifiziert) + PiP1 Double-Buffering in `src/saga_display.c` (`11,05 fps` inkl. AC-3 + Arne DMA + PiP1).
+
+## Phase 6: Profil-getriebene Bit-Exakte Optimierungen (Detailplan in `HANDOFF_PLAN.md`)
+- [ ] **6.1** `src/vob_play.c`: Ring-Bugfix (`ring_count >= ring_size - 1`, Cleanup `i < 64`).
+- [ ] **6.2** `decode.c`: 68080/AMMX `copy_chunk` & `skip_chunk` Startcode-Scanner + Zero-Copy (`+5%–6%`, 8× schnelleres B-Skip).
+- [ ] **6.3** `slice_68080.s` / `mc_ammx.s`: Skipped-MB Row-Batching (`do_motion_zero`/`reuse`) + abgerolltes `put_o_8` (U+V vereint).
+- [ ] **6.4** `idct_ammx.s` / `vlc_68080.s`: Mismatch/Sparse-Fix (`IDCT_COPY` DC-only, Wegfall 16× `or.l`-Scan) + `IDCT_ADD` `STORE_ADD_ROW`-Pipelining.
+- [ ] **6.5** `slice_68080.s` / `vlc_68080.s`: MBA=1 Fastpath, `Intra DC`-Straffung & VLC `B14/NI` `lt02`-Tuning.
+
+## Vorgemerkte spätere Phasen
+- [ ] **Phase 7:** AC-3-Audio-Optimierung in `mpega_rudi_combo` (`9,8%` Live-Anteil auf `dvd_dump`).
+- [ ] **Phase 8:** Optionale visuell-identische Fast-Modi (`--fast`: 4-wide AMMX `pmulh`-Dequant, Mismatch-relaxed IDCT, Fast-XY-MC).
+- [ ] **Phase 9:** Disk-Streaming für echte 1-GB-DVD-`.VOB`s, `CTRL-C`/Window-Close, Seek.

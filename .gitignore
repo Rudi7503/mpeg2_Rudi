@@ -8,6 +8,7 @@ vob_play
 vob_play_host
 idct_harness
 mc_harness
+tools/deep_prof/build/
 
 # Large raw YUV dumps
 *.yuv
