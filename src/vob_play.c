@@ -119,6 +119,7 @@ int main(int argc, char **argv) {
 
 #ifdef __m68k__
 extern void mc_set_fast_mode(int fast);
+extern void idct_set_fast_mode(int fast);
 #endif
     const char *path = argv[1];
     int use_display = 1, use_audio = 1, use_sync = 1, fast_b = 0, fast_mode = 0;
@@ -137,6 +138,7 @@ extern void mc_set_fast_mode(int fast);
     }
 #ifdef __m68k__
     mc_set_fast_mode(fast_mode);
+    idct_set_fast_mode(fast_mode);
 #endif
 
     FILE *f = fopen(path, "rb");

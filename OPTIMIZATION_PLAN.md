@@ -154,6 +154,11 @@
     - `test_pal_250.m2v --fast`: **`6.005 ms` (`41,63 fps`)**.
     - `test_interlaced_pal.m2v --fast`: `2.560` → **`2.552 ms` (`39,19 fps`, −8 ms)**.
     - `vob_play dvd_dump_small.vob --fast`: `25,23` → **`25,32 fps shown`**, `132` shown / `48` B-skipped, `>60ms: 40`, `dt_max=92,4 ms`.
-  - [ ] **8.2** Mismatch-relaxed IDCT (`--fast`).
+  - [x] **8.2** Mismatch-relaxed Sparse-IDCT (`_idct_set_fast_mode` in `asm/idct_ammx.s`, ignoriert `block[63]=16` unter `--fast`):
+    - Default ohne `--fast`: alle 3 CRCs **100% bit-exakt** (`0x2882BAB4`, `0xFAF7A23F`, `0x0583A6A6`).
+    - `dvd_dump_small.vob --fast`: `6.948` → **`6.922 ms` (`26,05` → `26,15 fps`, −26 ms, 1,05× PAL!)**.
+    - `test_pal_250.m2v --fast`: `6.005` → **`5.852 ms` (`41,63` → `42,72 fps`, −153 ms / +2,6%, 1,71× PAL!)**.
+    - `test_interlaced_pal.m2v --fast`: `2.552` → **`2.481 ms` (`39,19` → `40,31 fps`, −71 ms / +2,9%, 1,61× PAL!)**.
+    - `vob_play dvd_dump_small.vob --fast`: `25,32` → **`25,55 fps shown`**, `dt_avg=39,0 ms`, `>60ms: 37`, `dt_max=92,1 ms`.
   - [ ] **8.3** 4-wide AMMX-`pmulh`-Dequant (`--fast`, zielt auf 38–45 % VLC!).
 - [ ] **Phase 9:** Disk-Streaming für echte 1-GB-DVD-`.VOB`s, `CTRL-C`/Window-Close, Seek.
