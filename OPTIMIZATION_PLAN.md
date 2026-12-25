@@ -67,6 +67,11 @@
     - **A6000 `test_pal_250.m2v` (`vob_bench`, `--no-crc`):** `36,15` → **`36,59 fps` (`6.831,66 ms`, `1,46×` PAL, `3,17×` vs. C-Baseline!)**.
     - **A6000 `dvd_dump_small.vob` (`vob_bench`, `--no-crc`):** `23,29` → **`23,45 fps` (`7.720,18 ms`, `0,94×` PAL)**.
     - **Frisches CCC-Stage-Profil (`vob_bench_prof`, `dvd_dump_small.vob`, `4.587.533 CCC/f`, `21,64 fps`):** `VLC+DQ` **`2.278.593` (49,7 %)**, `IDCT` **`1.412.391` (30,8 %)**, `MC` **`681.640` (14,9 %)**, `Header` **`214.908` (4,7 %)**.
+  - **`IDCT_1D_ROW` Register-Shuffle von 9× auf 6× `paddw.w #0` reduziert ([idct_ammx.s](file:///D:/programmier_ordner/Apollocrossdev_windows/mpeg2_video_decoder/asm/idct_ammx.s), `3.140 B`, `IDCT BRANCHES CLEAN`):**
+    - **Bit-exakt verifiziert:** `test_pal_250.m2v` `FNV1a=0xFAF7A23F`, `dvd_dump_small.vob` `FNV1a=0x2882BAB4`.
+    - **A6000 `test_pal_250.m2v` (`vob_bench`, `--no-crc`):** `36,59` → **`36,78 fps` (`6.797,90 ms`, `1,47×` PAL, `3,19×` vs. C-Baseline!)**.
+    - **A6000 `dvd_dump_small.vob` (`vob_bench`, `--no-crc`):** `23,45` → **`23,52 fps` (`7.695,77 ms`, `0,94×` PAL)**.
+    - **Frisches CCC-Stage-Profil (`vob_bench_prof`, `dvd_dump_small.vob`, `4.583.453 CCC/f`, `21,66 fps`):** `VLC+DQ` **`2.297.604` (50,1 %)**, `IDCT` **`1.387.109` (30,3 %, −25,3K)**, `MC` **`681.995` (14,9 %)**, `Header` **`216.744` (4,7 %)**.
   - **Backup:** `D:\programmier_ordner\Apollocrossdev_windows\mpeg2_video_decoder_backup_2026-12-25.zip` + privates GitHub-Repo `Rudi7503/mpeg2_Rudi`.
   - **`CacheClearE(691200, CACRF_ClearD)` auf A6000:** nur **`25 CCC` (`0,000 ms`)** — komplett kostenlos!
 

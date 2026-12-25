@@ -63,12 +63,9 @@ IDCT_1D_ROW macro
             paddw.w #0,E17,E23              ; E23=out[7]
             paddw.w #0,E18,E17              ; E17=out[1]
             paddw.w #0,E20,E18              ; E18=out[2]
-            paddw.w #0,E21,\1               ; \1=out[5]
-            paddw.w #0,E19,\2               ; \2=out[6]
+            paddw.w #0,E19,E22              ; E22=out[6]
             paddw.w #0,\7,E19               ; E19=out[3]
-            paddw.w #0,\8,E20               ; E20=out[4]
-            paddw.w #0,\1,E21               ; E21=out[5]
-            paddw.w #0,\2,E22               ; E22=out[6]
+            paddw.w #0,\8,E20               ; E20=out[4] (E16=out[0], E21=out[5] stay!)
             endm
 
 ; Macro: 4-wide 1D-IDCT for Col Pass (input = 0.5 * row_c, scratch in E16..E23)
