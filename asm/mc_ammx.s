@@ -77,9 +77,19 @@ _MC_put_o_16_ammx:
 _mc_put_o_16_reg:
             exg     a0,a1               ; a0 = ref (src), a1 = dest (dst)
             subi.l  #16,d0              ; (a0)+/(a1)+ already advance by 16
+            cmpi.l  #15,d1
+            bne.w   .po16_gen
+            rept    15
+            dc.w    $0ed8,$5419         ; AMMX MOVE16 (a0)+,(a1)+ (16B, unaligned-safe)
+            adda.l  d0,a0
+            adda.l  d0,a1
+            endr
+            dc.w    $0ed8,$5419         ; row 15 (no trailing adda)
+            rts
+.po16_gen:
             addq.l  #1,d1
             lsr.l   #1,d1
-            subq.l  #1,d1               ; pairs of rows (height is 8 or 16)
+            subq.l  #1,d1               ; pairs of rows (height is 8)
 .loop:
             dc.w    $0ed8,$5419         ; AMMX MOVE16 (a0)+,(a1)+ (16B, unaligned-safe)
             adda.l  d0,a0
@@ -93,6 +103,40 @@ _mc_put_o_16_reg:
 _MC_put_o_8_ammx:
             MC_PROLOG
 _mc_put_o_8_reg:
+            cmpi.l  #7,d1
+            bne.w   .po8_gen
+            ; 4-row grouped load/store (reduces DDR3 read/write turnarounds, zero loop overhead)
+            load    (a1),E0
+            load    (a1,d0.l),E1
+            adda.l  d0,a1
+            adda.l  d0,a1
+            load    (a1),E2
+            load    (a1,d0.l),E3
+            adda.l  d0,a1
+            adda.l  d0,a1
+            store   E0,(a0)
+            store   E1,(a0,d0.l)
+            adda.l  d0,a0
+            adda.l  d0,a0
+            store   E2,(a0)
+            store   E3,(a0,d0.l)
+            adda.l  d0,a0
+            adda.l  d0,a0
+
+            load    (a1),E0
+            load    (a1,d0.l),E1
+            adda.l  d0,a1
+            adda.l  d0,a1
+            load    (a1),E2
+            load    (a1,d0.l),E3
+            store   E0,(a0)
+            store   E1,(a0,d0.l)
+            adda.l  d0,a0
+            adda.l  d0,a0
+            store   E2,(a0)
+            store   E3,(a0,d0.l)
+            rts
+.po8_gen:
             addq.l  #1,d1
             lsr.l   #1,d1
             subq.l  #1,d1

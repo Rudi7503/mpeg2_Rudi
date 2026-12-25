@@ -167,17 +167,11 @@ Alle Werte sind Probe-korrigiert (`DP_START+STOP = 10,1 CCC`, `DP_INC = 2,0 CCC`
   - `test_interlaced_pal.m2v`: `2.901` → **`2.785 ms` (`34,47` → `35,90 fps`, +4,2%)**, `0x0583A6A6`.
   - *(Zero-Copy wurde separat getestet: `7.302` / `6.464` / `2.740 ms`, aber CRC-Mismatch `0x36BE9F23` auf `dvd_dump_small.vob` → sauber entfernt!)*
 
-### Schritt 6.3 — Skipped-MB Batching (`do_motion_zero`/`reuse`) + abgerolltes `put_o_8` (U+V vereint) *(Ziel: 12%–18% Anteil auf PAL, 6%–8% auf VOB!)*
-- **Problem:**
-  - `MC Setup + Clamp + Addr` kostet **`153K–172K CCC/f` (3,7%–6,1%)**.
-  - Auf `test_pal_250`/`test_il_pal` sind **67% aller MBs geskippt** (`272.775` Skips!), `put_o_8` allein frisst **`214K CCC/f` (7,3% des ganzen Decoders!)** + `put_o_16` **`141K CCC/f` (4,8%)**.
-  - In [asm/slice_68080.s](asm/slice_68080.s) Zeilen 715–772 ruft `.skip_p_loop` / `.skip_b_loop` für **jeden einzelnen Skipped-MB** `do_motion_zero` / `do_motion_reuse` + `do_next_mb` auf → `2× muls.l`, Clamping, `xy_half`, `movem.l` und 3 Funktionsaufrufe (`put_o_16` + 2× `put_o_8`) pro MB!
-- **Ansatz:**
-  1. **`put_o_8` (und `put_o_16`) in `asm/mc_ammx.s`:** Für `height == 8` (progressive 4:2:0, 99% aller Calls!) die 8 `load/store/adda`-Zeilen komplett abrollen (kein `lsr`/`dbra`) oder speziellen `_mc_put_o_8x8_uv_reg`-Kernel bauen, der U und V direkt in einem Aufruf abarbeitet (spart 1× `jsr`/`rts` + Setup bei 711.092 Calls!).
-  2. **Row-Batching in `.skip_p_loop` (`slice_68080.s`):** Berechne `k = min(mba_inc, (width - offset) >> 4)` (Anzahl Skips bis Zeilenende). Für diese `k` aufeinanderfolgenden P-Skips: `muls.l` nur **1×** am Anfang berechnen, dann Y (`k * 16` Bytes × 16 Zeilen mit `MOVE16`) und U/V (`k * 8` Bytes × 8 Zeilen mit `load`/`store`) in einer engen Schleife durchziehen!
-  3. **Row-Precompute in `.skip_b_loop` (`slice_68080.s`):** Solange alle `k` Skips in derselben Zeile innerhalb der Clamp-Grenzen liegen (`0 <= 2*offset + mx <= limit_x` für Start & Ende), `xy_half`, Kernel-Pointer `(a6,d6.l)` und Startadressen **1×** berechnen, dann pro MB nur noch `ref += 16`, `dest += 16` (Y) bzw. `+8` (U/V) inkrementieren!
-  4. **Bonus in `emit_mc_420_16`:** `muls.l` für Y/UV prüfen (z.B. `O_SLSTRIDE`/`O_VOFFSET` oder Shift-Add für `stride=720`? Vorsicht: muss für beliebige Breiten gelten, aber `O_OFFSET(a4)` in Register halten und `movem.l`-Redundanz zwischen `do_motion_frame` und `emit_mc_420_16` streichen!).
-- **Verifikation:** `vasm -L` Odd-Branch-Check → `python tools/a6000_bench_safe.py all` (Harnesses + 3 Clips + exakte CRCs!).
+### Schritt 6.3 — Skipped-MB Row-Batching & abgerolltes `put_o_8`/`put_o_16` *(ERLEDIGT & A6000-VERIFIZIERT)*
+- **Ergebnis auf A6000 (alle 3 CRCs 100% bit-exakt):**
+  - `dvd_dump_small.vob`: `7.363` → **`7.170 ms` (`24,58` → `25,24 fps`, +2,7%, 1,01× PAL!)**, `0x2882BAB4`.
+  - `test_pal_250.m2v`: `6.570` → **`6.093 ms` (`38,05` → `41,03 fps`, +7,8%, 1,64× PAL!)**, `0xFAF7A23F`.
+  - `test_interlaced_pal.m2v`: `2.785` → **`2.594 ms` (`35,90` → `38,54 fps`, +7,4%, 1,54× PAL!)**, `0x0583A6A6`.
 
 ### Schritt 6.4 — IDCT Mismatch/Sparse-Analyse & `IDCT_ADD` `STORE_ADD_ROW`-Pipelining *(Ziel: 30,8% auf `dvd_dump`!)*
 - **Problem:**

@@ -703,20 +703,137 @@ _mpeg2_slice:
             move.w  d4,O_DCPRED+4(a4)
 
             cmpi.l  #2,O_CTYPE(a4)      ; P_TYPE?
-            bne.s   .skip_b_loop
+            bne.w   .skip_b_loop
 
 .skip_p_loop:
-            move.l  d3,-(sp)
             clr.l   O_FMOTION+M_PMV00(a4)
             clr.l   O_FMOTION+M_PMV01(a4)
             clr.l   O_FMOTION+M_PMV10(a4)
             clr.l   O_FMOTION+M_PMV11(a4)
-            lea     O_FMOTION(a4),a3
+            ; Row-batched P-skip (DIRECT_REG): compute muls.l ONCE per row run!
             ifd     DIRECT_REG
-            lea     _mc_reg_table,a5
+            ; k = min(d3, (width - offset) >> 4)
+            move.l  O_WIDTH(a4),d4
+            sub.l   O_OFFSET(a4),d4
+            lsr.l   #4,d4               ; MBs remaining in this row (>= 1)
+            cmp.l   d3,d4
+            bls.s   .sp_k_ok
+            move.l  d3,d4               ; k = d3
+.sp_k_ok:
+            sub.l   d4,d3               ; remaining skips after this row run
+            move.l  d3,-(sp)            ; save remaining skips
+            move.l  d2,-(sp)            ; save macroblock_modes
+            move.l  d4,-(sp)            ; save k (for offset advance)
+            move.l  d4,d2
+            subq.l  #1,d2               ; d2 = dbra count = k - 1
+            movem.l d0-d1/a0/a3,-(sp)
+
+            lea     O_FMOTION(a4),a3
+            move.l  O_OFFSET(a4),d4
+            move.l  O_VOFFSET(a4),d5
+            move.l  O_STRIDE(a4),d0
+            muls.l  d0,d5               ; d5 = v_offset * stride (ONCE for entire run!)
+            move.l  d5,d6
+            add.l   d4,d5               ; Y offset
+            lsr.l   #2,d6               ; (v_offset * stride) >> 2 (UV base row offset)
+            move.l  d4,d3
+            lsr.l   #1,d3               ; offset >> 1
+            add.l   d3,d6               ; UV full ref offset
+            move.l  O_UVSTRIDE(a4),d7   ; cache uv_stride in d7
+
+            ; Pre-load base pointers into a2(refY)/a5(dstY) — wait, save a2!
+            move.l  a2,-(sp)
+            move.l  d2,-(sp)            ; save k-1 on stack
+            movea.l M_REF0(a3),a2
+            adda.l  d5,a2               ; refY
+            movea.l O_DEST0(a4),a5
+            adda.l  d4,a5               ; dstY
+            move.l  d0,d4               ; save stride in d4
+.sp_y_lp:
+            movea.l a5,a0
+            movea.l a2,a1
+            move.l  d4,d0
+            moveq   #15,d1
+            bsr.w   _mc_put_o_16_reg
+            lea     16(a2),a2
+            lea     16(a5),a5
+            subq.l  #1,(sp)
+            bpl.s   .sp_y_lp
+
+            ; U plane (k blocks of 8x8)
+            move.l  24(sp),d2           ; k (24 = 4(k-1)+4(a2)+16(d0-d1/a0/a3))
+            subq.l  #1,d2
+            move.l  d2,(sp)
+            move.l  O_OFFSET(a4),d4
+            lsr.l   #1,d4
+            movea.l M_REF0+4(a3),a2
+            adda.l  d6,a2               ; refU
+            movea.l O_DEST1(a4),a5
+            adda.l  d4,a5               ; dstU
+.sp_u_lp:
+            movea.l a5,a0
+            movea.l a2,a1
+            move.l  d7,d0               ; uv_stride
+            moveq   #7,d1
+            bsr.w   _mc_put_o_8_reg
+            lea     8(a2),a2
+            lea     8(a5),a5
+            subq.l  #1,(sp)
+            bpl.s   .sp_u_lp
+
+            ; V plane (k blocks of 8x8)
+            move.l  24(sp),d2           ; k
+            subq.l  #1,d2
+            move.l  d2,(sp)
+            movea.l M_REF0+8(a3),a2
+            adda.l  d6,a2               ; refV
+            movea.l O_DEST2(a4),a5
+            adda.l  d4,a5               ; dstV
+.sp_v_lp:
+            movea.l a5,a0
+            movea.l a2,a1
+            move.l  d7,d0               ; uv_stride
+            moveq   #7,d1
+            bsr.w   _mc_put_o_8_reg
+            lea     8(a2),a2
+            lea     8(a5),a5
+            subq.l  #1,(sp)
+            bpl.s   .sp_v_lp
+
+            addq.l  #4,sp               ; pop k-1
+            movea.l (sp)+,a2            ; restore scan ptr
+            movem.l (sp)+,d0-d1/a0/a3
+            lea     O_DCTBLK(a4),a1     ; restore DCTblock ptr
+            moveq   #64,d7              ; restore d7 = 64
+            move.l  (sp)+,d4            ; k
+            move.l  (sp)+,d2            ; restore macroblock_modes
+            move.l  (sp)+,d3            ; remaining skips
+
+            ; Advance offset by k * 16 (and wrap row if at end)
+            lsl.l   #4,d4
+            add.l   O_OFFSET(a4),d4
+            move.l  d4,O_OFFSET(a4)
+            cmp.l   O_WIDTH(a4),d4
+            bne.s   .sp_nowrap
+            move.l  O_SLSTRIDE(a4),d4
+            add.l   d4,O_DEST0(a4)
+            move.l  O_SLUVSTR(a4),d4
+            add.l   d4,O_DEST1(a4)
+            add.l   d4,O_DEST2(a4)
+            move.l  O_VOFFSET(a4),d4
+            addi.l  #16,d4
+            move.l  d4,O_VOFFSET(a4)
+            cmp.l   O_LIMITY(a4),d4
+            bhi.w   .slice_exit
+            clr.l   O_OFFSET(a4)
+.sp_nowrap:
+            tst.l   d3
+            bne.w   .skip_p_loop
+            bra.w   .mb_loop
             else
+            move.l  d3,-(sp)
+            lea     O_FMOTION(a4),a3
             lea     _mpeg2_mc,a5
-            endc
             bsr.w   do_motion_zero
             bsr.w   do_next_mb
             move.l  (sp)+,d3
@@ -725,29 +842,79 @@ _mpeg2_slice:
             subq.l  #1,d3
             bne.s   .skip_p_loop
             bra.w   .mb_loop
+            endc
 
 .skip_b_loop:
+            ifd     DIRECT_REG
+            ; k = min(d3, (width - offset) >> 4)
+            move.l  O_WIDTH(a4),d4
+            sub.l   O_OFFSET(a4),d4
+            lsr.l   #4,d4
+            cmp.l   d3,d4
+            bls.s   .sb_k_ok
+            move.l  d3,d4
+.sb_k_ok:
+            sub.l   d4,d3               ; remaining skips after this row run
+            move.l  d3,-(sp)            ; save remaining skips
+            move.l  d2,-(sp)            ; save macroblock_modes
+            move.l  d4,-(sp)            ; save k
+
+            btst    #3,d2
+            beq.s   .sb_nofwd
+            lea     O_FMOTION(a4),a3
+            lea     _mc_reg_table,a5
+            move.l  (sp),d4             ; k
+            bsr.w   do_motion_reuse_batch
+.sb_nofwd:
+            move.l  4(sp),d2            ; macroblock_modes
+            btst    #2,d2
+            beq.s   .sb_nobwd
+            lea     O_BMOTION(a4),a3
+            lea     _mc_reg_table,a5
+            btst    #3,d2
+            beq.s   .sb_bput
+            lea     32(a5),a5
+.sb_bput:
+            move.l  (sp),d4             ; k
+            bsr.w   do_motion_reuse_batch
+.sb_nobwd:
+            move.l  (sp)+,d4            ; k
+            move.l  (sp)+,d2            ; macroblock_modes
+            move.l  (sp)+,d3            ; remaining skips
+            lsl.l   #4,d4
+            add.l   O_OFFSET(a4),d4
+            move.l  d4,O_OFFSET(a4)
+            cmp.l   O_WIDTH(a4),d4
+            bne.s   .sb_nowrap
+            move.l  O_SLSTRIDE(a4),d4
+            add.l   d4,O_DEST0(a4)
+            move.l  O_SLUVSTR(a4),d4
+            add.l   d4,O_DEST1(a4)
+            add.l   d4,O_DEST2(a4)
+            move.l  O_VOFFSET(a4),d4
+            addi.l  #16,d4
+            move.l  d4,O_VOFFSET(a4)
+            cmp.l   O_LIMITY(a4),d4
+            bhi.w   .slice_exit
+            clr.l   O_OFFSET(a4)
+.sb_nowrap:
+            tst.l   d3
+            bne.w   .skip_b_loop
+            bra.w   .mb_loop
+            else
             move.l  d3,-(sp)
             move.l  d2,-(sp)
             btst    #3,d2
             beq.s   .sb_nofwd
             lea     O_FMOTION(a4),a3
-            ifd     DIRECT_REG
-            lea     _mc_reg_table,a5
-            else
             lea     _mpeg2_mc,a5
-            endc
             bsr.w   do_motion_reuse
 .sb_nofwd:
             move.l  (sp),d2
             btst    #2,d2
             beq.s   .sb_nobwd
             lea     O_BMOTION(a4),a3
-            ifd     DIRECT_REG
-            lea     _mc_reg_table,a5
-            else
             lea     _mpeg2_mc,a5
-            endc
             btst    #3,d2
             beq.s   .sb_bput
             lea     32(a5),a5
@@ -762,6 +929,7 @@ _mpeg2_slice:
             subq.l  #1,d3
             bne.s   .skip_b_loop
             bra.w   .mb_loop
+            endc
 
 .slice_exit:
             movem.l (sp)+,d2-d7/a2-a6
@@ -1120,7 +1288,7 @@ do_motion_frame:
             move.l  d4,d3               ; d3 = motion_y
             move.l  (sp)+,d2            ; d2 = motion_x
 
-            bsr.s   emit_mc_420_16
+            bsr.w   emit_mc_420_16
             movem.l (sp)+,d2-d3/a6
             rts
 
@@ -1129,9 +1297,166 @@ do_motion_reuse:
             movea.l a5,a6
             move.l  M_PMV00(a3),d2
             move.l  M_PMV01(a3),d3
-            bsr.s   emit_mc_420_16
+            bsr.w   emit_mc_420_16
             movem.l (sp)+,d2-d3/a6
             rts
+
+; Batched unclamped B-skip MC: a3=motion_t*, a5=mc_table*, a4=decoder, d4=k (>=1)
+; Preserves: d0, d1, d7, a0, a1, a2, a4
+            ifd     DIRECT_REG
+do_motion_reuse_batch:
+            movem.l d0-d7/a0-a3/a6,-(sp)
+            movea.l a5,a6               ; a6 = mc_table
+            move.l  d4,d7               ; d7 = k (>= 1)
+            move.l  M_PMV00(a3),d2      ; mx
+            move.l  M_PMV01(a3),d3      ; my
+
+            ; Check if ALL k MBs in this row are completely unclamped!
+            move.l  O_VOFFSET(a4),d5
+            add.l   d5,d5
+            add.l   d3,d5               ; pos_y = 2*v_offset + my
+            cmp.l   O_LIMITY16(a4),d5
+            bhi.w   .mrb_fallback
+
+            move.l  O_OFFSET(a4),d4
+            add.l   d4,d4
+            add.l   d2,d4               ; pos_x_start = 2*offset + mx
+            cmp.l   O_LIMITX(a4),d4
+            bhi.w   .mrb_fallback
+
+            move.l  d7,d6
+            subq.l  #1,d6
+            lsl.l   #5,d6               ; (k-1) * 32 (half-pel)
+            add.l   d4,d6               ; pos_x_end
+            cmp.l   O_LIMITX(a4),d6
+            bhi.w   .mrb_fallback
+
+            ; Unclamped fast path! Compute Y kernel + base ptrs ONCE.
+            move.l  d5,d6
+            andi.l  #1,d6
+            add.l   d6,d6
+            move.l  d4,d0
+            andi.l  #1,d0
+            or.l    d0,d6
+            lsl.l   #2,d6
+            movea.l (a6,d6.l),a5        ; y_fn
+
+            lsr.l   #1,d4
+            lsr.l   #1,d5
+            move.l  O_STRIDE(a4),d0
+            muls.l  d0,d5
+            add.l   d4,d5
+            movea.l M_REF0(a3),a2
+            adda.l  d5,a2               ; refY
+            move.l  a3,-(sp)            ; save motion_t*
+            movea.l O_DEST0(a4),a3
+            adda.l  O_OFFSET(a4),a3     ; dstY
+            move.l  d0,d4               ; stride in d4
+            move.l  d7,d6
+            subq.l  #1,d6               ; k-1
+            move.l  a5,-(sp)            ; save y_fn
+.mrb_y_lp:
+            movea.l a3,a0
+            movea.l a2,a1
+            move.l  d4,d0
+            moveq   #15,d1
+            movea.l (sp),a5
+            jsr     (a5)
+            lea     16(a2),a2
+            lea     16(a3),a3
+            dbra    d6,.mrb_y_lp
+            addq.l  #4,sp               ; pop y_fn
+            movea.l (sp)+,a3            ; restore motion_t*
+
+            ; Chroma motion_x /= 2, motion_y /= 2 (round toward zero)
+            tst.l   d2
+            bpl.s   .mrb_mxp
+            addq.l  #1,d2
+.mrb_mxp:
+            asr.l   #1,d2
+            tst.l   d3
+            bpl.s   .mrb_myp
+            addq.l  #1,d3
+.mrb_myp:
+            asr.l   #1,d3
+
+            move.l  d3,d6
+            andi.l  #1,d6
+            add.l   d6,d6
+            move.l  d2,d0
+            andi.l  #1,d0
+            or.l    d0,d6
+            lsl.l   #2,d6
+            addi.l  #16,d6
+            movea.l (a6,d6.l),a5        ; uv_fn
+            move.l  a5,-(sp)            ; (sp) = uv_fn
+
+            move.l  O_OFFSET(a4),d4
+            add.l   d2,d4
+            asr.l   #1,d4
+            move.l  O_VOFFSET(a4),d5
+            add.l   d3,d5
+            asr.l   #1,d5
+            move.l  O_UVSTRIDE(a4),d2   ; d2 = uv_stride
+            muls.l  d2,d5
+            add.l   d4,d5               ; d5 = chroma ref offset
+            move.l  O_OFFSET(a4),d3
+            lsr.l   #1,d3               ; d3 = chroma dest offset
+
+            ; U run (k blocks of 8x8)
+            movea.l M_REF0+4(a3),a2
+            adda.l  d5,a2
+            movea.l O_DEST1(a4),a6
+            adda.l  d3,a6
+            move.l  d7,d6
+            subq.l  #1,d6
+.mrb_u_lp:
+            movea.l a6,a0
+            movea.l a2,a1
+            move.l  d2,d0
+            moveq   #7,d1
+            movea.l (sp),a5
+            jsr     (a5)
+            lea     8(a2),a2
+            lea     8(a6),a6
+            dbra    d6,.mrb_u_lp
+
+            ; V run (k blocks of 8x8)
+            movea.l M_REF0+8(a3),a2
+            adda.l  d5,a2
+            movea.l O_DEST2(a4),a6
+            adda.l  d3,a6
+            move.l  d7,d6
+            subq.l  #1,d6
+.mrb_v_lp:
+            movea.l a6,a0
+            movea.l a2,a1
+            move.l  d2,d0
+            moveq   #7,d1
+            movea.l (sp),a5
+            jsr     (a5)
+            lea     8(a2),a2
+            lea     8(a6),a6
+            dbra    d6,.mrb_v_lp
+
+            addq.l  #4,sp               ; pop uv_fn
+            movem.l (sp)+,d0-d7/a0-a3/a6
+            rts
+
+.mrb_fallback:
+            ; Rare edge-clamped run: fall back to 1-MB-at-a-time emit_mc_420_16
+            move.l  O_OFFSET(a4),-(sp)  ; save original offset
+            subq.l  #1,d7
+.mrb_fb_lp:
+            move.l  M_PMV00(a3),d2
+            move.l  M_PMV01(a3),d3
+            bsr.w   emit_mc_420_16
+            addi.l  #16,O_OFFSET(a4)
+            dbra    d7,.mrb_fb_lp
+            move.l  (sp)+,O_OFFSET(a4)  ; restore original offset
+            movem.l (sp)+,d0-d7/a0-a3/a6
+            rts
+            endc
 
 ; Common 16x16 + 8x8 + 8x8 MC emitter
 ; d2=motion_x, d3=motion_y, a3=motion_t*, a6=mc_table*, a4=decoder

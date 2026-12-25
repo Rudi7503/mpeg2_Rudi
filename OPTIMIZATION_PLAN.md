@@ -127,7 +127,11 @@
   - **A6000 `test_pal_250.m2v`:** `6.845` → **`6.570 ms` (`36,52` → `38,05 fps`, −275 ms / +4,2%)**.
   - **A6000 `test_interlaced_pal.m2v`:** `2.901` → **`2.785 ms` (`34,47` → `35,90 fps`, −116 ms / +4,2%)**.
   - *(Zero-Copy-Variante war zwar nochmals schneller — `7.302` / `6.464` / `2.740 ms` — verursachte aber auf `dvd_dump` CRC `0x36BE9F23`, weil ein Slice in `dvd_dump` über den Startcode liest; sauber verworfen!)*
-- [ ] **6.3** `slice_68080.s` / `mc_ammx.s`: Skipped-MB Row-Batching (`do_motion_zero`/`reuse`) + abgerolltes `put_o_8` (U+V vereint).
+- [x] **6.3** `asm/mc_ammx.s` (4-Zeilen-gruppiertes `put_o_8` + abgerolltes `put_o_16`, `2.368 B`, 0 ungerade `.s`-Branches) + `asm/slice_68080.s` (Row-Batching für `.skip_p_loop` & `.skip_b_loop` inkl. `do_motion_reuse_batch`, `4.102 B` fast, 0 ungerade `.s`-Branches).
+  - **100% bit-exakt auf A6000:** `dvd_dump` `0x2882BAB4`, `test_pal_250` `0xFAF7A23F`, `test_il_pal` `0x0583A6A6`.
+  - **A6000 `dvd_dump_small.vob`:** `7.363` → **`7.170 ms` (`24,58` → `25,24 fps`, −193 ms / +2,7%, 1,01× PAL!)**.
+  - **A6000 `test_pal_250.m2v`:** `6.570` → **`6.093 ms` (`38,05` → `41,03 fps`, −477 ms / +7,8%, 1,64× PAL, 3,56× vs. C-Baseline!)**.
+  - **A6000 `test_interlaced_pal.m2v`:** `2.785` → **`2.594 ms` (`35,90` → `38,54 fps`, −191 ms / +7,4%, 1,54× PAL!)**.
 - [ ] **6.4** `idct_ammx.s` / `vlc_68080.s`: Mismatch/Sparse-Fix (`IDCT_COPY` DC-only, Wegfall 16× `or.l`-Scan) + `IDCT_ADD` `STORE_ADD_ROW`-Pipelining.
 - [ ] **6.5** `slice_68080.s` / `vlc_68080.s`: MBA=1 Fastpath, `Intra DC`-Straffung & VLC `B14/NI` `lt02`-Tuning.
 
