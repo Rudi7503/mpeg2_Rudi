@@ -18,16 +18,16 @@ LIBMPEG2_SRCS := \
 	third_party/libmpeg2/libmpeg2/motion_comp.c \
 	third_party/libmpeg2/libmpeg2/slice.c
 
-AMIGA_OBJS := $(LIBMPEG2_SRCS:.c=.amiga.o) src/vob_bench.amiga.o src/saga_display.amiga.o asm/idct_ammx.o asm/mc_ammx.o asm/yuv2saga_ammx.o asm/vlc_68080.o asm/slice_68080_fast.o
-PROF_OBJS  := $(LIBMPEG2_SRCS:.c=.amiga.o) src/vob_bench.prof.o src/saga_display.amiga.o asm/idct_ammx.o asm/mc_ammx.o asm/yuv2saga_ammx.o asm/vlc_68080.o asm/slice_68080.o
+AMIGA_OBJS := $(LIBMPEG2_SRCS:.c=.amiga.o) src/vob_bench.amiga.o src/saga_display.amiga.o asm/idct_ammx.o asm/mc_ammx.o asm/yuv2saga_ammx.o asm/vlc_68080.o asm/slice_68080_fast.o asm/scan_68080.o
+PROF_OBJS  := $(LIBMPEG2_SRCS:.c=.amiga.o) src/vob_bench.prof.o src/saga_display.amiga.o asm/idct_ammx.o asm/mc_ammx.o asm/yuv2saga_ammx.o asm/vlc_68080.o asm/slice_68080.o asm/scan_68080.o
 HOST_OBJS  := $(LIBMPEG2_SRCS:.c=.host.o)  src/vob_bench.host.o src/saga_display.host.o
 
 .PHONY: all clean
 
 all: vob_bench vob_bench_prof vob_bench_host idct_harness mc_harness vob_play vob_play_host
 
-vob_play: $(LIBMPEG2_SRCS:.c=.amiga.o) src/demux_ps.amiga.o src/saga_display.amiga.o src/audio_arne.amiga.o src/vob_play.amiga.o asm/idct_ammx.o asm/mc_ammx.o asm/yuv2saga_ammx.o asm/vlc_68080.o asm/slice_68080_fast.o
-	$(CC_AMIGA) $(CFLAGS_AMIGA) -o $@ $(LIBMPEG2_SRCS:.c=.amiga.o) src/demux_ps.amiga.o src/saga_display.amiga.o src/audio_arne.amiga.o src/vob_play.amiga.o asm/idct_ammx.o asm/mc_ammx.o asm/yuv2saga_ammx.o asm/vlc_68080.o asm/slice_68080_fast.o $(LDFLAGS_AMIGA)
+vob_play: $(LIBMPEG2_SRCS:.c=.amiga.o) src/demux_ps.amiga.o src/saga_display.amiga.o src/audio_arne.amiga.o src/vob_play.amiga.o asm/idct_ammx.o asm/mc_ammx.o asm/yuv2saga_ammx.o asm/vlc_68080.o asm/slice_68080_fast.o asm/scan_68080.o
+	$(CC_AMIGA) $(CFLAGS_AMIGA) -o $@ $(LIBMPEG2_SRCS:.c=.amiga.o) src/demux_ps.amiga.o src/saga_display.amiga.o src/audio_arne.amiga.o src/vob_play.amiga.o asm/idct_ammx.o asm/mc_ammx.o asm/yuv2saga_ammx.o asm/vlc_68080.o asm/slice_68080_fast.o asm/scan_68080.o $(LDFLAGS_AMIGA)
 
 vob_play_host: $(LIBMPEG2_SRCS:.c=.host.o) src/demux_ps.host.o src/saga_display.host.o src/audio_arne.host.o src/vob_play.host.o
 	$(CC_HOST) $(CFLAGS_HOST) -o $@ $(LIBMPEG2_SRCS:.c=.host.o) src/demux_ps.host.o src/saga_display.host.o src/audio_arne.host.o src/vob_play.host.o -lm
@@ -50,17 +50,20 @@ asm/slice_68080.o: asm/slice_68080.s
 asm/slice_68080_fast.o: asm/slice_68080.s
 	$(AS_AMIGA) $(ASFLAGS) -DDIRECT_REG=1 $< -o $@
 
+asm/scan_68080.o: asm/scan_68080.s
+	$(AS_AMIGA) $(ASFLAGS) $< -o $@
+
 tests/idct_harness.amiga.o: tests/idct_harness.c src/config.h src/mpeg2_prof.h
 	$(CC_AMIGA) $(CFLAGS_AMIGA) -c $< -o $@
 
 tests/mc_harness.amiga.o: tests/mc_harness.c src/config.h src/mpeg2_prof.h
 	$(CC_AMIGA) $(CFLAGS_AMIGA) -c $< -o $@
 
-idct_harness: $(LIBMPEG2_SRCS:.c=.amiga.o) asm/idct_ammx.o asm/vlc_68080.o asm/slice_68080.o tests/idct_harness.amiga.o
-	$(CC_AMIGA) $(CFLAGS_AMIGA) -o $@ $(LIBMPEG2_SRCS:.c=.amiga.o) asm/idct_ammx.o asm/vlc_68080.o asm/slice_68080.o tests/idct_harness.amiga.o $(LDFLAGS_AMIGA)
+idct_harness: $(LIBMPEG2_SRCS:.c=.amiga.o) asm/idct_ammx.o asm/vlc_68080.o asm/slice_68080.o asm/scan_68080.o tests/idct_harness.amiga.o
+	$(CC_AMIGA) $(CFLAGS_AMIGA) -o $@ $(LIBMPEG2_SRCS:.c=.amiga.o) asm/idct_ammx.o asm/vlc_68080.o asm/slice_68080.o asm/scan_68080.o tests/idct_harness.amiga.o $(LDFLAGS_AMIGA)
 
-mc_harness: $(LIBMPEG2_SRCS:.c=.amiga.o) asm/mc_ammx.o asm/vlc_68080.o asm/slice_68080.o tests/mc_harness.amiga.o
-	$(CC_AMIGA) $(CFLAGS_AMIGA) -o $@ $(LIBMPEG2_SRCS:.c=.amiga.o) asm/mc_ammx.o asm/vlc_68080.o asm/slice_68080.o tests/mc_harness.amiga.o $(LDFLAGS_AMIGA)
+mc_harness: $(LIBMPEG2_SRCS:.c=.amiga.o) asm/mc_ammx.o asm/vlc_68080.o asm/slice_68080.o asm/scan_68080.o tests/mc_harness.amiga.o
+	$(CC_AMIGA) $(CFLAGS_AMIGA) -o $@ $(LIBMPEG2_SRCS:.c=.amiga.o) asm/mc_ammx.o asm/vlc_68080.o asm/slice_68080.o asm/scan_68080.o tests/mc_harness.amiga.o $(LDFLAGS_AMIGA)
 
 %.amiga.o: %.c src/config.h
 	$(CC_AMIGA) $(CFLAGS_AMIGA) -c $< -o $@

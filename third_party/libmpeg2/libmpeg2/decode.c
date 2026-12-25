@@ -40,12 +40,15 @@ const mpeg2_info_t * mpeg2_info (mpeg2dec_t * mpeg2dec)
     return &(mpeg2dec->info);
 }
 
+#ifdef __m68k__
+extern uint8_t *scan_startcode_68080(const uint8_t *start, const uint8_t *limit, uint32_t *shift_io);
+#endif
+
 static inline int skip_chunk (mpeg2dec_t * mpeg2dec, int bytes)
 {
     uint8_t * current;
     uint32_t shift;
     uint8_t * limit;
-    uint8_t byte;
 
     if (!bytes)
 	return 0;
@@ -54,8 +57,21 @@ static inline int skip_chunk (mpeg2dec_t * mpeg2dec, int bytes)
     shift = mpeg2dec->shift;
     limit = current + bytes;
 
+#ifdef __m68k__
+    {
+	uint8_t * hit = scan_startcode_68080 (current, limit, &shift);
+	mpeg2dec->shift = shift;
+	if (hit) {
+	    int skipped = hit - current;
+	    mpeg2dec->buf_start = hit;
+	    return skipped;
+	}
+	mpeg2dec->buf_start = limit;
+	return 0;
+    }
+#else
     do {
-	byte = *current++;
+	uint8_t byte = *current++;
 	if (shift == 0x00000100) {
 	    int skipped;
 
@@ -70,6 +86,7 @@ static inline int skip_chunk (mpeg2dec_t * mpeg2dec, int bytes)
     mpeg2dec->shift = shift;
     mpeg2dec->buf_start = current;
     return 0;
+#endif
 }
 
 static inline int copy_chunk (mpeg2dec_t * mpeg2dec, int bytes)
@@ -78,7 +95,6 @@ static inline int copy_chunk (mpeg2dec_t * mpeg2dec, int bytes)
     uint32_t shift;
     uint8_t * chunk_ptr;
     uint8_t * limit;
-    uint8_t byte;
 
     if (!bytes)
 	return 0;
@@ -88,8 +104,25 @@ static inline int copy_chunk (mpeg2dec_t * mpeg2dec, int bytes)
     chunk_ptr = mpeg2dec->chunk_ptr;
     limit = current + bytes;
 
+#ifdef __m68k__
+    {
+	uint8_t * hit = scan_startcode_68080 (current, limit, &shift);
+	mpeg2dec->shift = shift;
+	if (hit) {
+	    int copied = hit - current;
+	    if (copied > 1)
+		memcpy (chunk_ptr, current, (size_t)(copied - 1));
+	    mpeg2dec->chunk_ptr = chunk_ptr + copied;
+	    mpeg2dec->buf_start = hit;
+	    return copied;
+	}
+	memcpy (chunk_ptr, current, (size_t)bytes);
+	mpeg2dec->buf_start = limit;
+	return 0;
+    }
+#else
     do {
-	byte = *current++;
+	uint8_t byte = *current++;
 	if (shift == 0x00000100) {
 	    int copied;
 
@@ -106,6 +139,7 @@ static inline int copy_chunk (mpeg2dec_t * mpeg2dec, int bytes)
     mpeg2dec->shift = shift;
     mpeg2dec->buf_start = current;
     return 0;
+#endif
 }
 
 void mpeg2_buffer (mpeg2dec_t * mpeg2dec, uint8_t * start, uint8_t * end)

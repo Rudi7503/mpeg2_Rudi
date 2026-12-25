@@ -160,13 +160,12 @@ Alle Werte sind Probe-korrigiert (`DP_START+STOP = 10,1 CCC`, `DP_INC = 2,0 CCC`
   - `dvd_dump_small.vob --fast-b`: `27,25` → **`30,43 fps shown`** (`ring_min` `0` → **`37`**, volle Echtzeit!).
   - `test_pal_av.vob`: **`25,13 fps shown`**, 0 Drops, `ring_min` `4` → **`48`**.
 
-### Schritt 6.2 — `copy_chunk` & `skip_chunk` in 68080/AMMX (oder Zero-Copy-Scanner) *(Ziel: +5%–6% auf ALLEN 3 Clips!)*
-- **Problem:** `third_party/libmpeg2/libmpeg2/decode.c` Zeilen 50–106 kopieren/scannen 5 MB Video-ES **1 Byte pro Schleifendurchlauf** → **`202K CCC/f` (4,8%) auf `dvd_dump`, `166K CCC/f` (6,1%) auf `test_pal_250`, `188K CCC/f` (6,6%) auf `test_il_pal`** + **`1,74 ms` pro geskipptem B-Frame**!
-- **Ansatz (zwei Stufen, A oder B):**
-  - **Stufe A (einfach & 100% safe, z.B. `asm/scan_68080.s`):** Schneller 68080/AMMX Startcode-Scanner für `0x00 0x00 0x01` in 4-Byte- (SWAR: `(x - 0x01010101) & ~x & 0x80808080` sucht Nullbytes in 4B/step) oder 8-Byte-AMMX-Schritten (`load` + `pcmpeqb` gegen 0), danach Slice per `MOVE16` kopieren (für `copy_chunk`) bzw. nur Zeiger weiterschieben (für `skip_chunk`).
-  - **Stufe B (Zero-Copy-Bonus):** Wenn `mpeg2dec->chunk_ptr == mpeg2dec->chunk_start` und der nächste Startcode innerhalb von `buf_start..buf_end` liegt (mit ≥16 Bytes Puffer am Ende), kann `mpeg2_parse` in `decode.c` direkt `mpeg2_slice(&decoder, code, slice_ptr)` ohne Umkopieren in `chunk_buffer` aufrufen! *(Vorsicht: am Stream-Ende / Buffer-Grenze immer sauber auf `chunk_buffer` zurückfallen, damit kein Overread über `buf_end` passiert!)*
-- **Verifikation:** `make vob_bench vob_play` → `python tools/a6000_bench_safe.py bench` (alle 3 CRCs + Speed!).
-- **Erwartung:** `-150K` bis `-185K CCC/f` (**+4,5% bis +6%** auf allen 3 Clips; B-Skip in `vob_play` ~8× schneller).
+### Schritt 6.2 — `asm/scan_68080.s`: 4-Byte-SWAR Startcode-Scanner (`copy_chunk` & `skip_chunk`) *(ERLEDIGT & A6000-VERIFIZIERT)*
+- **Ergebnis auf A6000 (alle 3 CRCs 100% bit-exakt):**
+  - `dvd_dump_small.vob`: `7.591` → **`7.363 ms` (`23,84` → `24,58 fps`, +3,1%)**, `0x2882BAB4`.
+  - `test_pal_250.m2v`: `6.845` → **`6.570 ms` (`36,52` → `38,05 fps`, +4,2%)**, `0xFAF7A23F`.
+  - `test_interlaced_pal.m2v`: `2.901` → **`2.785 ms` (`34,47` → `35,90 fps`, +4,2%)**, `0x0583A6A6`.
+  - *(Zero-Copy wurde separat getestet: `7.302` / `6.464` / `2.740 ms`, aber CRC-Mismatch `0x36BE9F23` auf `dvd_dump_small.vob` → sauber entfernt!)*
 
 ### Schritt 6.3 — Skipped-MB Batching (`do_motion_zero`/`reuse`) + abgerolltes `put_o_8` (U+V vereint) *(Ziel: 12%–18% Anteil auf PAL, 6%–8% auf VOB!)*
 - **Problem:**
