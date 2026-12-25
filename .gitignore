@@ -1,0 +1,19 @@
+# Build artifacts
+*.o
+*.lst
+vob_bench
+vob_bench_prof
+vob_bench_host
+vob_play
+vob_play_host
+idct_harness
+mc_harness
+
+# Large raw YUV dumps
+*.yuv
+
+# Temp / OS files
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db

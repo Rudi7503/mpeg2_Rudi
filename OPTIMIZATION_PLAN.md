@@ -1,0 +1,64 @@
+# Phasenplan: DVD-Video (.VOB) auf Apollo A6000
+
+## Phase 1: C-Baseline & Profiling
+- [x] `libmpeg2` v0.5.1 nach `third_party/libmpeg2/` holen (ohne X11/SDL-Altlasten).
+- [x] Testclip (`tests/test_pal_250.m2v`, 720×576 PAL, 250 Frames + `tests/ref_10.yuv` + `tests/dvd_dump_small.vob`) erzeugen.
+- [x] `vob_bench` bauen und auf A6000 (192.168.178.51:7846) mit CCC-Stage-Profiling messen:
+  - **C-Baseline (250f, `--no-crc`):** `11,53 fps` (`0,46×` PAL 25fps, `21.676,69 ms`), `FNV1a=0xE2EE6D69`, `memcmp==0 PASS`.
+  - **68080 CCC-Profile (8.861.643 CCC/Frame):** `IDCT` **45,6 %** (`4.038.137`), `Motion Comp` **28,6 %** (`2.530.476`), `VLC + Dequant` **23,9 %** (`2.115.329`), `Header/Other` **2,0 %** (`177.699`).
+
+## Phase 2: AMMX-Kernels (jeweils PMU-Harness + Referenz-Check)
+- [x] `asm/idct_ammx.s`: 4-wide AMMX 8×8 IDCT (`pmulh`/`paddw`/`psubw` + `transhi`/`translo` + `bflyw`) + `idct_dc` Fastpath (überlauffreie Skalierung ohne `pmull #8`, v2).
+  - Harness: `copy` `369 CCC/blk` (`5,50×`, `max_err=1`, `MSE=0,00830`), `add` `412 CCC/blk` (`6,09×`, `max_err=1`, `MSE=0,01830`), `add_dc` `memcmp==0`.
+  - A6000 250f PAL (`--no-crc`): `18,71 fps` (v1) → **`30,37 fps`** mit allen Phase-2/3-Kernels (v2), IDCT `4.038.137` → **`671.106 CCC/Frame`** (**6,02× schneller**, `19,1 %`).
+- [x] `asm/mc_ammx.s`: AMMX `16×16` / `8×8` / `16×8` Half-Pel `put`/`avg` (16/16 `memcmp==0` im Harness, bis zu `21,46×` schneller).
+  - A6000 250f PAL (`--no-crc`): **`20,68 fps`** (`0,83×` PAL), Motion Comp `2.541.337` → **`731.185 CCC/Frame`** (`20,8 %`).
+- [x] `asm/yuv2saga_ammx.s`: YUV420→SAGA PiP1 YUV422 (`0x0006`, `Y0 U0 Y1 V0` – sequenzielles 1-Zeilen-DDR3-Burst-Streaming mit `AMMX vperm`, `memcmp==0` gegen C verifiziert).
+  - A6000 Live-Display (`dvd_dump_small.vob`, `720×480`, `--display`): **`11,72 fps`** mit v2-IDCT / `15,78 fps` vor Fix (C-YUV422 war `5,28 fps`, RGB24 `3,53 fps`).
+
+## Phase 3: Bitstream & Speicher
+- [x] `vlc.h`: `GETWORD` & `bitstream_init` auf 68k Big-Endian 16/32-Bit-Loads + 4-Byte-`DCTtab` umgestellt (`21,92 fps`, `0,88×` PAL).
+- [x] `asm/vlc_68080.s`: Register-Bitreader (`d0/d1/a0`) für `get_non_intra_block_68080`, `get_intra_block_B15_68080` und `get_intra_block_B14_68080` + `FAST_TAB` (Tabellenbasis in `a6` gecached, `>>25` + `andi.w`).
+  - **A6000 `test_pal_250.m2v` (720×576 PAL, `--no-crc`):** **`31,23 fps` (`1,25×` PAL 25 fps, `8.004,38 ms`)**.
+  - **A6000 `dvd_dump_small.vob` (echte DVD, ~6,6 Mbps, 4.284 Blöcke/Frame):**
+    - `vob_bench_prof`: `16,76 fps` (`5.924.303 CCC/f`) → **`19,49 fps` (`5.095.347 CCC/f`)** (`VLC+DQ`: `2.587.879` / 50,8 %, `IDCT`: `1.396.396` / 27,4 %, `MC`: `896.102` / 17,6 %, `Header`: `214.970` / 4,2 %).
+    - `vob_bench` (ohne Profiler): **`20,58 fps` (`0,82×` PAL, `8.793,05 ms`)**.
+- [x] AMMX `packuswb` (ersetzt 9 Instruktionen `CLAMP_U8_4` + `vperm` durch 1 Instruktion!), Zero-Copy `IDCT_1D_COL` (ohne `paddw.w #0` Register-Kopien) + Single-Scan Rows 4..7 in [idct_ammx.s](file:///D:/programmier_ordner/Apollocrossdev_windows/mpeg2_video_decoder/asm/idct_ammx.s) (`copy_ammx`: `369` → **`239 CCC/blk`, 9,67×**, `add_ammx`: `412` → **`281 CCC/blk`, 8,11×**).
+
+## Phase 5: Verbleibender C-Hotspot (`slice.c`) → 68080 ASM
+- [x] `asm/slice_68080.s` (2.564 B statt ~18 KB C-Code in `slice.amiga.o`): kompletter 4:2:0 `FRAME_PICTURE`-Pfad (`fpfd=1`, `cmv=0`, `I/P/B`) inkl. `get_macroblock_modes`, `get_quantizer_scale`, `get_motion_delta`, `get_coded_block_pattern`, `get_luma/chroma_dc_dct_diff`, `motion_fr_frame_420`, `motion_zero_420`, `motion_reuse_420` und `mba`-Loop mit `bit_buf/bits/bit_ptr` dauerhaft in `d0/d1/a0`.
+  - Exakte IDCT-Call-Übereinstimmung (`775.365` == Referenz) und bit-exakte CRC (`FNV1a=0xFAF7A23F` auf `test_pal_250.m2v`).
+- [x] Zero-Stack Register-Calling (`DIRECT_REG=1`) zwischen `slice_68080.s`, `vlc_68080.s` (`_vlc_*_reg`), `idct_ammx.s` (`_idct_copy_reg`/`_idct_add_reg`) und `mc_ammx.s` (`_mc_reg_table`, `_mc_put_o_16/8_reg`).
+  - **A6000 `dvd_dump_small.vob` (`vob_bench`, ohne Profiler):** `20,34` → `20,58` → `21,16` → **`21,63 fps` (`8.369,19 ms`, `0,87×` PAL)**!
+  - **A6000 `test_pal_250.m2v` (`vob_bench`, `--no-crc`):** `30,37` → `31,23` → `32,02` → **`32,79 fps` (`7.624,22 ms`, `1,31×` PAL, `2,84×` vs. C-Baseline)**!
+- [x] **Live-Playback (`vob_play`) auf A6000:**
+  - `asm/yuv2saga_ammx.s` auf **64-Byte-DDR3-Burst** (`32 px/iter` + `16 px` Tail) umgestellt (`YUV BRANCHES CLEAN`).
+  - 10-Frame-Pre-Decode-Ringpuffer in FastRAM (`--predecode N`, Standard `10`) + **Fix für doppeltes B-Frame-Skipping** (`got_frame` pro `STATE_PICTURE` statt `last_shown`-Pointer-Vergleich, der jedes zweite B-Frame verwarf!).
+  - **`tests/test_pal_av.vob` (720×576 PAL 25 fps + MP2 48 kHz):** **`199 Frames (+0 B-skipped)`** in `7.920,28 ms` → **`25,13 fps shown`**, Audio `384.768 Samples` (`A/V offset=-10 ms`).
+  - **`tests/dvd_dump_small.vob` (720×480 NTSC 29,97 fps + AC-3 48 kHz):** `121` → **`180 Frames`** in `6.035,45 ms` → **`29,82 fps shown`**, Audio `297.984 Samples` (`+79 B-skipped`).
+- [x] **Hurrican-VBL & MP3-Arne-Interrupt (`src/saga_display.c`, `src/audio_arne.c`):**
+  - `INTB_VERTB`-VBL-Server (`SAGA_PIP1_POINTER` atomar im Vertical Blank, `vbls=410` auf 8 s PAL), `CacheClearE(..., CACRF_ClearD)` vor jedem Flip, 64-Byte-Alignment.
+  - Hardware-korrektes Arne-Double-Buffering (`18.432` Samples/Chunk = ~384 ms × 2, nicht-blockierendes `arne_can_write()`).
+- [x] **Row-Reuse + Ping-Pong-Unrolling (0 `paddw.w #0`) in [mc_ammx.s](file:///D:/programmier_ordner/Apollocrossdev_windows/mpeg2_video_decoder/asm/mc_ammx.s):**
+  - `mc_harness`: **16/16 `PASS memcmp==0`** (`put_y_16`: **144 CCC / 18,81×**, `avg_y_16`: **208 CCC / 24,63×**, `avg_y_8`: **76 CCC / 17,38×**, `put_xy_16`: **581 CCC / 5,55×**, `avg_xy_16`: **665 CCC / 8,38×**).
+- [x] **`MOVE16 (a0)+,(a1)+` (`dc.w $0ed8,$5419`, aus `mp3_decoder`) in `_MC_put_o_16_ammx` ([mc_ammx.s](file:///D:/programmier_ordner/Apollocrossdev_windows/mpeg2_video_decoder/asm/mc_ammx.s)):**
+  - `mc_harness`: **16/16 `PASS memcmp==0`**, `put_o_16`: `104` → **`91 CCC` (6,42×)**.
+- [x] **Inlined `idct_2d_core_d1_known` in `_idct_add_reg` ([idct_ammx.s](file:///D:/programmier_ordner/Apollocrossdev_windows/mpeg2_video_decoder/asm/idct_ammx.s)) + gehoistete `qmat` (Intra + Non-Intra) & `do_motion_zero` in [slice_68080.s](file:///D:/programmier_ordner/Apollocrossdev_windows/mpeg2_video_decoder/asm/slice_68080.s):**
+  - `IDCT BRANCHES CLEAN`, `SLICE BRANCHES CLEAN`, `FNV1a=0xFAF7A23F` verifiziert.
+  - **A6000 `dvd_dump_small.vob` (`vob_bench`):** `22,41` → `22,44` → **`22,56 fps` (`8.024,52 ms`, `0,90×` PAL)**!
+  - **A6000 `test_pal_250.m2v` (`vob_bench`, `--no-crc`):** `34,28` → `34,67` → `34,70` → **`35,55 fps` (`7.032,25 ms`, `1,42×` PAL, `3,08×` vs. C-Baseline!)** (`FNV1a=0xFAF7A23F`).
+  - **A6000 `dvd_dump_small.vob` (`vob_bench`):** `22,52` → **`22,74 fps` (`7.960,87 ms`, `0,91×` PAL)**!
+  - **Kombinierte 8-Bit-VLC-Fast-LUTs ([vlc_fast_lut.inc](file:///D:/programmier_ordner/Apollocrossdev_windows/mpeg2_video_decoder/asm/vlc_fast_lut.inc), `2.048 B`):** `_DCT_B14AC_8FAST` + `_DCT_B14DC_8FAST` in [vlc_68080.s](file:///D:/programmier_ordner/Apollocrossdev_windows/mpeg2_video_decoder/asm/vlc_68080.s) (`1.718 B` Code, `VLC BRANCHES CLEAN`) — eliminiert `$28000000`-Branch + `DCT_B14_8`-Sonderzweig.
+  - **Kombinierte 10-Bit-VLC-Fast-LUTs ([vlc_fast_lut.inc](file:///D:/programmier_ordner/Apollocrossdev_windows/mpeg2_video_decoder/asm/vlc_fast_lut.inc), `9.216 B`):** `_DCT_B14AC_10FAST` + `_DCT_B15_10FAST` + `_DCT_B14DC_8FAST` in [vlc_68080.s](file:///D:/programmier_ordner/Apollocrossdev_windows/mpeg2_video_decoder/asm/vlc_68080.s) (`1.618 B` Code, `VLC BRANCHES CLEAN`) — inkl. Fix für `_DCT_B14DC_8FAST` (`$02000000..$03FFFFFF` Fallback auf `_DCT_B14AC_10FAST`) und `b15_escape`-Parität mit `slice.c`.
+    - **Bit-exakt verifiziert:** `test_pal_250.m2v` `FNV1a=0xFAF7A23F`, `dvd_dump_small.vob` `FNV1a=0x2882BAB4`, `IDCT [775.365 calls]`, `MC [668.529 calls]`.
+    - **A6000 `test_pal_250.m2v` (`vob_bench`, `--no-crc`):** `35,55` → **`35,84 fps` (`6.975,24 ms`, `1,43×` PAL, `3,11×` vs. C-Baseline!)**.
+    - **A6000 `dvd_dump_small.vob` (`vob_bench`, `--no-crc`):** `22,74` → **`22,79 fps` (`7.942,19 ms`, `0,91×` PAL)**.
+    - **Frisches CCC-Stage-Profil (`vob_bench_prof`, `dvd_dump_small.vob`, `5.305.163 CCC/f`, `18,72 fps`):** `VLC+DQ` **`2.912.804` (54,9 %, −31,5K)**, `IDCT` **`1.426.971` (26,9 %)**, `MC` **`752.567` (14,2 %)**, `Header` **`212.820` (4,0 %)**.
+  - **Backup:** `D:\programmier_ordner\Apollocrossdev_windows\mpeg2_video_decoder_backup_2026-12-25.zip` (84 Dateien, 11,20 MB).
+  - **`CacheClearE(691200, CACRF_ClearD)` auf A6000:** nur **`25 CCC` (`0,000 ms`)** — komplett kostenlos!
+
+## Phase 4: DVD-Player (.VOB A/V-Sync)
+- [x] `src/demux_ps.c`: 2048-Byte `.VOB`-Pack-Parser (`0xE0` Video, `0xBD`/`0x80..0x87` AC-3, `0xC0..0xDF` MP2, `0xA0..0xA7` LPCM, 33-Bit-PTS).
+  - Verifiziert an `tests/dvd_dump_small.vob`: `2560 Packs`, `video=4.988.299 B`, `AC-3 (0x83) 181.436 B`, `A/V offset=-83 ms`.
+- [x] `src/vob_play.c`: `LIBS:mpega.library` v2.7 (`AC-3 48 kHz 2ch 192 kbps`, `378 Frames / 290.304 Samples` in Lockstep mit `181 Video-Frames`) + SAGA PiP1 YUV422 (`11,30 fps` inkl. AC-3 + PiP1 auf A6000).
+- [x] `src/audio_arne.c`: SAGA Arne DMA Double-Buffer (`48 kHz` 16-Bit Stereo, auf A6000 verifiziert) + PiP1 Double-Buffering in `src/saga_display.c` (`11,05 fps` inkl. AC-3 + Arne DMA + PiP1).

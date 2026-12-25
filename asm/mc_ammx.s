@@ -1,0 +1,465 @@
+; asm/mc_ammx.s
+; Apollo 68080 AMMX Motion Compensation for libmpeg2 (100% bit-exact memcmp==0)
+; Exports 16 functions for mpeg2_mc_ammx:
+;   MC_{put,avg}_{o,x,y,xy}_{16,8}_ammx(uint8_t *dest, const uint8_t *ref, int stride, int height)
+;
+; Touches only caller-saved d0, d1, a0, a1 (+ E0..E15).
+; Assemble: vasmm68k_mot -Fhunk -m68080 -opt-speed
+
+            section code,code
+
+            xdef    _MC_put_o_16_ammx
+            xdef    _MC_put_x_16_ammx
+            xdef    _MC_put_y_16_ammx
+            xdef    _MC_put_xy_16_ammx
+            xdef    _MC_put_o_8_ammx
+            xdef    _MC_put_x_8_ammx
+            xdef    _MC_put_y_8_ammx
+            xdef    _MC_put_xy_8_ammx
+
+            xdef    _MC_avg_o_16_ammx
+            xdef    _MC_avg_x_16_ammx
+            xdef    _MC_avg_y_16_ammx
+            xdef    _MC_avg_xy_16_ammx
+            xdef    _MC_avg_o_8_ammx
+            xdef    _MC_avg_x_8_ammx
+            xdef    _MC_avg_y_8_ammx
+            xdef    _MC_avg_xy_8_ammx
+
+; Macro: load args dest->a0, ref->a1, stride->d0, height-1->d1
+MC_PROLOG   macro
+            movea.l 4(sp),a0
+            movea.l 8(sp),a1
+            move.l  12(sp),d0
+            move.l  16(sp),d1
+            subq.l  #1,d1
+            endm
+
+; Register-only entrypoints table: a0=dest, a1=ref, d0=stride, d1=height-1
+            xdef    _mc_reg_table
+            xdef    _mc_put_o_16_reg
+            xdef    _mc_put_o_8_reg
+_mc_reg_table:
+            dc.l    _mc_put_o_16_reg,_mc_put_x_16_reg,_mc_put_y_16_reg,_mc_put_xy_16_reg
+            dc.l    _mc_put_o_8_reg, _mc_put_x_8_reg, _mc_put_y_8_reg, _mc_put_xy_8_reg
+            dc.l    _mc_avg_o_16_reg,_mc_avg_x_16_reg,_mc_avg_y_16_reg,_mc_avg_xy_16_reg
+            dc.l    _mc_avg_o_8_reg, _mc_avg_x_8_reg, _mc_avg_y_8_reg, _mc_avg_xy_8_reg
+
+; Macro: exact avg4 of 8 bytes in E0, E1, E2, E3 -> E0
+; Requires E15 = 0. Uses E4..E11 as scratch.
+AVG4_8B     macro
+            vperm   #$80818283,E0,E15,E4
+            vperm   #$84858687,E0,E15,E5
+            vperm   #$80818283,E1,E15,E6
+            vperm   #$84858687,E1,E15,E7
+            paddw   E6,E4,E4
+            paddw   E7,E5,E5
+
+            vperm   #$80818283,E2,E15,E8
+            vperm   #$84858687,E2,E15,E9
+            vperm   #$80818283,E3,E15,E10
+            vperm   #$84858687,E3,E15,E11
+            paddw   E10,E8,E8
+            paddw   E11,E9,E9
+
+            paddw   E8,E4,E4
+            paddw   E9,E5,E5
+            paddw.w #2,E4,E4
+            paddw.w #2,E5,E5
+            pmulh.w #16384,E4,E4
+            pmulh.w #16384,E5,E5
+            vperm   #$13579BDF,E4,E5,E0
+            endm
+
+; ---- PUT O ----
+_MC_put_o_16_ammx:
+            MC_PROLOG
+_mc_put_o_16_reg:
+            exg     a0,a1               ; a0 = ref (src), a1 = dest (dst)
+            subi.l  #16,d0              ; (a0)+/(a1)+ already advance by 16
+.loop:
+            dc.w    $0ed8,$5419         ; AMMX MOVE16 (a0)+,(a1)+ (16B, unaligned-safe)
+            adda.l  d0,a0
+            adda.l  d0,a1
+            dbra    d1,.loop
+            rts
+
+_MC_put_o_8_ammx:
+            MC_PROLOG
+_mc_put_o_8_reg:
+.loop:
+            load    (a1),E0
+            store   E0,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts
+
+; ---- AVG O ----
+_MC_avg_o_16_ammx:
+            MC_PROLOG
+_mc_avg_o_16_reg:
+.loop:
+            load    (a1),E0
+            load    8(a1),E1
+            load    (a0),E2
+            load    8(a0),E3
+            pavgb   E2,E0,E0
+            pavgb   E3,E1,E1
+            store   E0,(a0)
+            store   E1,8(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts
+
+_MC_avg_o_8_ammx:
+            MC_PROLOG
+_mc_avg_o_8_reg:
+.loop:
+            load    (a1),E0
+            load    (a0),E1
+            pavgb   E1,E0,E0
+            store   E0,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts
+
+; ---- PUT X ----
+_MC_put_x_16_ammx:
+            MC_PROLOG
+_mc_put_x_16_reg:
+.loop:
+            load    (a1),E0
+            load    1(a1),E1
+            load    8(a1),E2
+            load    9(a1),E3
+            pavgb   E1,E0,E0
+            pavgb   E3,E2,E2
+            store   E0,(a0)
+            store   E2,8(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts
+
+_MC_put_x_8_ammx:
+            MC_PROLOG
+_mc_put_x_8_reg:
+.loop:
+            load    (a1),E0
+            load    1(a1),E1
+            pavgb   E1,E0,E0
+            store   E0,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts
+
+; ---- AVG X ----
+_MC_avg_x_16_ammx:
+            MC_PROLOG
+_mc_avg_x_16_reg:
+.loop:
+            load    (a1),E0
+            load    1(a1),E1
+            load    8(a1),E2
+            load    9(a1),E3
+            pavgb   E1,E0,E0
+            pavgb   E3,E2,E2
+            load    (a0),E4
+            load    8(a0),E5
+            pavgb   E4,E0,E0
+            pavgb   E5,E2,E2
+            store   E0,(a0)
+            store   E2,8(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts
+
+_MC_avg_x_8_ammx:
+            MC_PROLOG
+_mc_avg_x_8_reg:
+.loop:
+            load    (a1),E0
+            load    1(a1),E1
+            pavgb   E1,E0,E0
+            load    (a0),E2
+            pavgb   E2,E0,E0
+            store   E0,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts
+
+; ---- PUT Y ----
+_MC_put_y_16_ammx:
+            MC_PROLOG
+_mc_put_y_16_reg:
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1                   ; pairs of rows (ping-pong, zero paddw copies!)
+            load    (a1),E0
+            load    8(a1),E1
+            adda.l  d0,a1
+.loop:
+            load    (a1),E2
+            load    8(a1),E3
+            pavgb   E2,E0,E0
+            pavgb   E3,E1,E1
+            store   E0,(a0)
+            store   E1,8(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+
+            load    (a1),E0
+            load    8(a1),E1
+            pavgb   E0,E2,E2
+            pavgb   E1,E3,E3
+            store   E2,(a0)
+            store   E3,8(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts
+
+_MC_put_y_8_ammx:
+            MC_PROLOG
+_mc_put_y_8_reg:
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1
+            load    (a1),E0
+            adda.l  d0,a1
+.loop:
+            load    (a1),E1
+            pavgb   E1,E0,E0
+            store   E0,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+
+            load    (a1),E0
+            pavgb   E0,E1,E1
+            store   E1,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts
+
+; ---- AVG Y ----
+_MC_avg_y_16_ammx:
+            MC_PROLOG
+_mc_avg_y_16_reg:
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1
+            load    (a1),E0
+            load    8(a1),E1
+            adda.l  d0,a1
+.loop:
+            load    (a1),E2
+            load    8(a1),E3
+            pavgb   E2,E0,E0
+            pavgb   E3,E1,E1
+            load    (a0),E4
+            load    8(a0),E5
+            pavgb   E4,E0,E0
+            pavgb   E5,E1,E1
+            store   E0,(a0)
+            store   E1,8(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+
+            load    (a1),E0
+            load    8(a1),E1
+            pavgb   E0,E2,E2
+            pavgb   E1,E3,E3
+            load    (a0),E4
+            load    8(a0),E5
+            pavgb   E4,E2,E2
+            pavgb   E5,E3,E3
+            store   E2,(a0)
+            store   E3,8(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts
+
+_MC_avg_y_8_ammx:
+            MC_PROLOG
+_mc_avg_y_8_reg:
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1
+            load    (a1),E0
+            adda.l  d0,a1
+.loop:
+            load    (a1),E1
+            pavgb   E1,E0,E0
+            load    (a0),E2
+            pavgb   E2,E0,E0
+            store   E0,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+
+            load    (a1),E0
+            pavgb   E0,E1,E1
+            load    (a0),E2
+            pavgb   E2,E1,E1
+            store   E1,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts
+
+; ---- PUT XY ----
+; Macro: unpack horizontal sum of 8 bytes at (\1) + (\2) into 16-bit pair \3:\4
+; Requires E15 = 0. Uses E0, E1, E6, E7 as scratch.
+HSUM_8B     macro
+            load    \1,E0
+            load    \2,E1
+            vperm   #$80818283,E0,E15,\3
+            vperm   #$84858687,E0,E15,\4
+            vperm   #$80818283,E1,E15,E6
+            vperm   #$84858687,E1,E15,E7
+            paddw   E6,\3,\3
+            paddw   E7,\4,\4
+            endm
+
+; Macro: finish exact avg4 from top (\1:\2) and bot (\3:\4) -> E0 (keeps bot in \3:\4!)
+AVG4_FROM_SUMS macro
+            paddw   \3,\1,\1
+            paddw   \4,\2,\2
+            paddw.w #2,\1,\1
+            paddw.w #2,\2,\2
+            pmulh.w #16384,\1,\1
+            pmulh.w #16384,\2,\2
+            packuswb \1,\2,E0
+            endm
+
+_MC_put_xy_16_ammx:
+            MC_PROLOG
+_mc_put_xy_16_reg:
+            peor    E15,E15,E15
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1                   ; pairs of rows (height is 16)
+            HSUM_8B (a1),1(a1),E8,E9        ; row 0 left
+            HSUM_8B 8(a1),9(a1),E10,E11     ; row 0 right
+            adda.l  d0,a1
+.loop:
+            ; Even row: top=(E8:E9, E10:E11), bot=(E12:E13, E14:E2?) -> left then right!
+            HSUM_8B (a1),1(a1),E12,E13      ; row 1 left
+            AVG4_FROM_SUMS E8,E9,E12,E13
+            store   E0,(a0)
+            HSUM_8B 8(a1),9(a1),E2,E3       ; row 1 right
+            AVG4_FROM_SUMS E10,E11,E2,E3
+            store   E0,8(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+
+            ; Odd row: top=(E12:E13, E2:E3), bot=(E8:E9, E10:E11) — zero copies!
+            HSUM_8B (a1),1(a1),E8,E9        ; row 2 left
+            AVG4_FROM_SUMS E12,E13,E8,E9
+            store   E0,(a0)
+            HSUM_8B 8(a1),9(a1),E10,E11     ; row 2 right
+            AVG4_FROM_SUMS E2,E3,E10,E11
+            store   E0,8(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts
+
+_MC_put_xy_8_ammx:
+            MC_PROLOG
+_mc_put_xy_8_reg:
+            peor    E15,E15,E15
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1
+            HSUM_8B (a1),1(a1),E8,E9
+            adda.l  d0,a1
+.loop:
+            HSUM_8B (a1),1(a1),E12,E13
+            AVG4_FROM_SUMS E8,E9,E12,E13
+            store   E0,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+
+            HSUM_8B (a1),1(a1),E8,E9
+            AVG4_FROM_SUMS E12,E13,E8,E9
+            store   E0,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts
+
+; ---- AVG XY ----
+_MC_avg_xy_16_ammx:
+            MC_PROLOG
+_mc_avg_xy_16_reg:
+            peor    E15,E15,E15
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1
+            HSUM_8B (a1),1(a1),E8,E9
+            HSUM_8B 8(a1),9(a1),E10,E11
+            adda.l  d0,a1
+.loop:
+            HSUM_8B (a1),1(a1),E12,E13
+            AVG4_FROM_SUMS E8,E9,E12,E13
+            load    (a0),E4
+            pavgb   E4,E0,E0
+            store   E0,(a0)
+            HSUM_8B 8(a1),9(a1),E2,E3
+            AVG4_FROM_SUMS E10,E11,E2,E3
+            load    8(a0),E4
+            pavgb   E4,E0,E0
+            store   E0,8(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+
+            HSUM_8B (a1),1(a1),E8,E9
+            AVG4_FROM_SUMS E12,E13,E8,E9
+            load    (a0),E4
+            pavgb   E4,E0,E0
+            store   E0,(a0)
+            HSUM_8B 8(a1),9(a1),E10,E11
+            AVG4_FROM_SUMS E2,E3,E10,E11
+            load    8(a0),E4
+            pavgb   E4,E0,E0
+            store   E0,8(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts
+
+_MC_avg_xy_8_ammx:
+            MC_PROLOG
+_mc_avg_xy_8_reg:
+            peor    E15,E15,E15
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1
+            HSUM_8B (a1),1(a1),E8,E9
+            adda.l  d0,a1
+.loop:
+            HSUM_8B (a1),1(a1),E12,E13
+            AVG4_FROM_SUMS E8,E9,E12,E13
+            load    (a0),E4
+            pavgb   E4,E0,E0
+            store   E0,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+
+            HSUM_8B (a1),1(a1),E8,E9
+            AVG4_FROM_SUMS E12,E13,E8,E9
+            load    (a0),E4
+            pavgb   E4,E0,E0
+            store   E0,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts

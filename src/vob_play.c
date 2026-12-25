@@ -1,0 +1,467 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
+
+#ifdef __amigaos__
+#include <exec/types.h>
+#include <exec/memory.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <proto/timer.h>
+#include <devices/timer.h>
+#include "libraries/mpega.h"
+#else
+#include <sys/time.h>
+#endif
+
+#include "config.h"
+#include "attributes.h"
+#include "mpeg2.h"
+#include "mpeg2_internal.h"
+#include "demux_ps.h"
+#include "saga_display.h"
+#include "audio_arne.h"
+
+extern void (*mpeg2_idct_copy)(int16_t *block, uint8_t *dest, int stride);
+extern void (*mpeg2_idct_add)(int last, int16_t *block, uint8_t *dest, int stride);
+extern mpeg2_mc_t mpeg2_mc;
+
+#ifdef __m68k__
+extern void mpeg2_idct_copy_ammx(int16_t *block, uint8_t *dest, int stride);
+extern void mpeg2_idct_add_ammx(int last, int16_t *block, uint8_t *dest, int stride);
+extern void MC_put_o_16_ammx(uint8_t *, const uint8_t *, int, int);
+extern void MC_put_x_16_ammx(uint8_t *, const uint8_t *, int, int);
+extern void MC_put_y_16_ammx(uint8_t *, const uint8_t *, int, int);
+extern void MC_put_xy_16_ammx(uint8_t *, const uint8_t *, int, int);
+extern void MC_put_o_8_ammx(uint8_t *, const uint8_t *, int, int);
+extern void MC_put_x_8_ammx(uint8_t *, const uint8_t *, int, int);
+extern void MC_put_y_8_ammx(uint8_t *, const uint8_t *, int, int);
+extern void MC_put_xy_8_ammx(uint8_t *, const uint8_t *, int, int);
+extern void MC_avg_o_16_ammx(uint8_t *, const uint8_t *, int, int);
+extern void MC_avg_x_16_ammx(uint8_t *, const uint8_t *, int, int);
+extern void MC_avg_y_16_ammx(uint8_t *, const uint8_t *, int, int);
+extern void MC_avg_xy_16_ammx(uint8_t *, const uint8_t *, int, int);
+extern void MC_avg_o_8_ammx(uint8_t *, const uint8_t *, int, int);
+extern void MC_avg_x_8_ammx(uint8_t *, const uint8_t *, int, int);
+extern void MC_avg_y_8_ammx(uint8_t *, const uint8_t *, int, int);
+extern void MC_avg_xy_8_ammx(uint8_t *, const uint8_t *, int, int);
+
+static const mpeg2_mc_t mpeg2_mc_ammx = {
+    { MC_put_o_16_ammx, MC_put_x_16_ammx, MC_put_y_16_ammx, MC_put_xy_16_ammx,
+      MC_put_o_8_ammx,  MC_put_x_8_ammx,  MC_put_y_8_ammx,  MC_put_xy_8_ammx },
+    { MC_avg_o_16_ammx, MC_avg_x_16_ammx, MC_avg_y_16_ammx, MC_avg_xy_16_ammx,
+      MC_avg_o_8_ammx,  MC_avg_x_8_ammx,  MC_avg_y_8_ammx,  MC_avg_xy_8_ammx }
+};
+
+struct Library *MPEGABase = NULL;
+#define MPEGA_open(name, ctrl) \
+    LP2(30, MPEGA_STREAM *, MPEGA_open, char *, name, a0, MPEGA_CTRL *, ctrl, a1, struct Library *, MPEGABase)
+#define MPEGA_close(ms) \
+    LP1NR(36, MPEGA_close, MPEGA_STREAM *, ms, a0, struct Library *, MPEGABase)
+#define MPEGA_decode_frame(ms, pcm) \
+    LP2(42, LONG, MPEGA_decode_frame, MPEGA_STREAM *, ms, a0, WORD **, pcm, a1, struct Library *, MPEGABase)
+#endif
+
+#ifdef __amigaos__
+static struct MsgPort *g_timer_mp = NULL;
+static struct timerequest *g_timer_tr = NULL;
+static struct Device *g_TimerBase = NULL;
+static uint32_t g_eclock_freq = 0;
+
+static void timer_init(void) {
+    if (g_TimerBase) return;
+    g_timer_mp = CreateMsgPort();
+    g_timer_tr = g_timer_mp ? (struct timerequest *)CreateIORequest(g_timer_mp, sizeof(struct timerequest)) : NULL;
+    if (g_timer_tr && OpenDevice((CONST_STRPTR)TIMERNAME, UNIT_ECLOCK, (struct IORequest *)g_timer_tr, 0) == 0) {
+        struct Device *TimerBase = g_timer_tr->tr_node.io_Device;
+        g_TimerBase = TimerBase;
+        struct EClockVal ev;
+        g_eclock_freq = ReadEClock(&ev);
+    }
+}
+
+static void timer_cleanup(void) {
+    if (g_TimerBase) {
+        CloseDevice((struct IORequest *)g_timer_tr);
+        g_TimerBase = NULL;
+    }
+    if (g_timer_tr) { DeleteIORequest((struct IORequest *)g_timer_tr); g_timer_tr = NULL; }
+    if (g_timer_mp) { DeleteMsgPort(g_timer_mp); g_timer_mp = NULL; }
+}
+#else
+static void timer_init(void) {}
+static void timer_cleanup(void) {}
+#endif
+
+static uint64_t get_time_us(void) {
+#ifdef __amigaos__
+    if (!g_TimerBase || g_eclock_freq == 0) return 0;
+    struct Device *TimerBase = g_TimerBase;
+    struct EClockVal ev;
+    ReadEClock(&ev);
+    uint64_t ticks = ((uint64_t)ev.ev_hi << 32) | (uint64_t)ev.ev_lo;
+    return (ticks * 1000000ULL) / (uint64_t)g_eclock_freq;
+#else
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (uint64_t)tv.tv_sec * 1000000ULL + (uint64_t)tv.tv_usec;
+#endif
+}
+
+int main(int argc, char **argv) {
+    if (argc < 2) {
+        printf("Usage: %s <file.vob|file.m2v> [--no-display] [--no-audio] [--no-sync] [--predecode N]\n", argv[0]);
+        return 1;
+    }
+
+    timer_init();
+
+    const char *path = argv[1];
+    int use_display = 1, use_audio = 1, use_sync = 1;
+    int predecode_target = 10;
+    for (int i = 2; i < argc; i++) {
+        if (strcmp(argv[i], "--no-display") == 0) use_display = 0;
+        else if (strcmp(argv[i], "--no-audio") == 0) use_audio = 0;
+        else if (strcmp(argv[i], "--no-sync") == 0) use_sync = 0;
+        else if (strcmp(argv[i], "--predecode") == 0 && i + 1 < argc) {
+            predecode_target = atoi(argv[++i]);
+            if (predecode_target < 1) predecode_target = 1;
+            if (predecode_target > 16) predecode_target = 16;
+        }
+    }
+
+    FILE *f = fopen(path, "rb");
+    if (!f) { fprintf(stderr, "Failed to open %s\n", path); return 1; }
+    fseek(f, 0, SEEK_END);
+    long fsize = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *raw = (uint8_t *)malloc((size_t)fsize);
+    if (!raw || (long)fread(raw, 1, (size_t)fsize, f) != fsize) {
+        fprintf(stderr, "Failed to read %s\n", path);
+        fclose(f); free(raw); return 1;
+    }
+    fclose(f);
+
+    ps_demux_result_t ps;
+    if (demux_ps_memory(raw, (size_t)fsize, &ps) != 0) {
+        fprintf(stderr, "demux_ps_memory failed\n");
+        free(raw); return 1;
+    }
+    free(raw);
+
+    printf("PS Demux: packs=%lu video=%lu B audio=%s (0x%02X) %lu B\n",
+           (unsigned long)ps.packs,
+           (unsigned long)ps.video_len,
+           demux_ps_audio_name(ps.audio_type),
+           (unsigned)ps.audio_id,
+           (unsigned long)ps.audio_len);
+    if (ps.has_video_pts || ps.has_audio_pts) {
+        printf("PTS: video=%lu audio=%lu (90kHz) -> A/V offset=%ld ms\n",
+               (unsigned long)ps.first_video_pts,
+               (unsigned long)ps.first_audio_pts,
+               (long)ps.av_offset_ms);
+    }
+
+#ifdef __amigaos__
+    /* Quick mpega.library v2.7 probe & audio decode check for AC-3 / MP2 */
+    MPEGA_STREAM *ms = NULL;
+    const char *tmp_audio = "RAM:vob_audio.tmp";
+    if (use_audio && (ps.audio_type == PS_AUDIO_AC3 || ps.audio_type == PS_AUDIO_MP2) && ps.audio_len > 0) {
+        FILE *af = fopen(tmp_audio, "wb");
+        if (af) {
+            fwrite(ps.audio_buf, 1, ps.audio_len, af);
+            fclose(af);
+        }
+        MPEGABase = OpenLibrary((CONST_STRPTR)"LIBS:mpega.library", 2);
+        if (MPEGABase) {
+            MPEGA_CTRL ctrl;
+            memset(&ctrl, 0, sizeof(ctrl));
+            ctrl.stream_buffer_size = 16384;
+            ms = MPEGA_open((char *)tmp_audio, &ctrl);
+            if (ms) {
+                printf("Audio: mpega.library v%d.%d opened %s (%ld Hz, %d ch, %d kbps)\n",
+                       (int)MPEGABase->lib_Version, (int)MPEGABase->lib_Revision,
+                       demux_ps_audio_name(ps.audio_type),
+                       (long)ms->frequency, (int)ms->channels, (int)ms->bitrate);
+                if (arne_open((int)ms->frequency) == 0) {
+                    printf("Audio: SAGA Arne DMA opened @ %ld Hz\n", (long)ms->frequency);
+                } else {
+                    printf("Audio: SAGA Arne DMA open failed (silent decode)\n");
+                }
+            } else {
+                printf("Audio: MPEGA_open failed for %s\n", demux_ps_audio_name(ps.audio_type));
+            }
+        } else {
+            printf("Audio: LIBS:mpega.library v2+ not available\n");
+        }
+    }
+#endif
+
+    mpeg2dec_t *dec = mpeg2_init();
+    if (!dec) { demux_ps_free(&ps); return 1; }
+#ifdef __m68k__
+    mpeg2_idct_copy = mpeg2_idct_copy_ammx;
+    mpeg2_idct_add  = mpeg2_idct_add_ammx;
+    mpeg2_mc        = mpeg2_mc_ammx;
+#endif
+    const mpeg2_info_t *info = mpeg2_info(dec);
+    mpeg2_buffer(dec, ps.video_buf, ps.video_buf + ps.video_len);
+
+    uint32_t width = 0, height = 0, frames = 0, skipped_b = 0;
+    uint32_t frame_us = 40000; /* default 25fps PAL */
+    int display_opened = 0;
+    int running = 1, flushed = 0;
+    int skip_b_frames = 1;
+    int got_frame = 0;
+    int skip_this_pic = 0;
+    static uint8_t seq_end[4] = {0x00, 0x00, 0x01, 0xB7};
+
+    /* Telemetry for frame pacing diagnosis */
+    uint64_t last_flip_us = 0;
+    uint32_t dt_min = 0xFFFFFFFFu, dt_max = 0, dt_gt60 = 0, dt_cnt = 0;
+    uint64_t dt_sum = 0;
+    int ring_min = 999;
+
+    /* Pre-decoded YUV422 ring buffer (32-byte aligned FastRAM) */
+    int ring_size = (predecode_target > 12) ? predecode_target : 12;
+    uint8_t *ring_alloc[16];
+    uint8_t *ring_buf[16];
+    memset(ring_alloc, 0, sizeof(ring_alloc));
+    memset(ring_buf, 0, sizeof(ring_buf));
+    int ring_rd = 0, ring_wr = 0, ring_count = 0;
+    int started = 0;
+    uint64_t t0 = 0;
+
+#ifdef __amigaos__
+    static WORD pcm_l[MPEGA_PCM_SIZE], pcm_r[MPEGA_PCM_SIZE];
+    WORD *pcm[MPEGA_MAX_CHANNELS] = { pcm_l, pcm_r };
+    uint32_t audio_frames = 0, audio_samples = 0;
+#endif
+
+    while (running) {
+        /* If ring buffer has plenty of frames (almost full), pace and flip
+         * EXACTLY at next_t BEFORE calling mpeg2_parse() so slow slices can
+         * never delay a ready frame! */
+        while (started && ring_count >= 5) {
+            uint64_t next_t = t0 + (uint64_t)frames * frame_us;
+            uint64_t now = get_time_us();
+            if (use_sync && now < next_t) {
+                /* Wait precisely while keeping audio buffer topped up */
+#ifdef __amigaos__
+                if (ms) {
+                    uint64_t elapsed_a = now - t0;
+                    uint64_t target_a = (elapsed_a + 220000ULL) * (uint64_t)ms->frequency / 1000000ULL;
+                    if (arne_can_write() && audio_samples < target_a) {
+                        LONG n = MPEGA_decode_frame(ms, pcm);
+                        if (n > 0) {
+                            arne_write_stereo(pcm[0], (ms->channels > 1) ? pcm[1] : pcm[0], (int)n);
+                            audio_frames++;
+                            audio_samples += (uint32_t)n;
+                        }
+                    }
+                }
+#endif
+                continue;
+            }
+            if (display_opened) saga_display_flip_yuv422(ring_buf[ring_rd]);
+            if (last_flip_us) {
+                uint32_t dt = (uint32_t)(now - last_flip_us);
+                if (dt < dt_min) dt_min = dt;
+                if (dt > dt_max) dt_max = dt;
+                if (dt > 60000u) dt_gt60++;
+                dt_sum += dt; dt_cnt++;
+            }
+            last_flip_us = now;
+            ring_rd = (ring_rd + 1) % ring_size;
+            ring_count--;
+            if (ring_count < ring_min) ring_min = ring_count;
+            frames++;
+        }
+
+        /* Non-blocking flip of any frame whose presentation timestamp has arrived */
+        if (started && ring_count > 0) {
+            uint64_t now = get_time_us();
+            uint64_t next_t = t0 + (uint64_t)frames * frame_us;
+            if (!use_sync || now >= next_t) {
+                if (display_opened) saga_display_flip_yuv422(ring_buf[ring_rd]);
+                if (last_flip_us) {
+                    uint32_t dt = (uint32_t)(now - last_flip_us);
+                    if (dt < dt_min) dt_min = dt;
+                    if (dt > dt_max) dt_max = dt;
+                    if (dt > 60000u) dt_gt60++;
+                    dt_sum += dt; dt_cnt++;
+                }
+                last_flip_us = now;
+                ring_rd = (ring_rd + 1) % ring_size;
+                ring_count--;
+                if (ring_count < ring_min) ring_min = ring_count;
+                frames++;
+            }
+        }
+
+        mpeg2_state_t st = mpeg2_parse(dec);
+        switch (st) {
+            case STATE_BUFFER:
+                if (!flushed) {
+                    flushed = 1;
+                    mpeg2_buffer(dec, seq_end, seq_end + 4);
+                } else running = 0;
+                break;
+            case STATE_SEQUENCE:
+                width  = info->sequence->width;
+                height = info->sequence->height;
+                if (info->sequence->frame_period > 0) {
+                    /* libmpeg2 frame_period is in 27 MHz ticks */
+                    frame_us = (uint32_t)(info->sequence->frame_period / 27U);
+                }
+                if (use_display && !display_opened) {
+                    display_opened = (saga_display_open(width, height) == 0);
+                }
+                for (int i = 0; i < ring_size; i++) {
+                    if (!ring_alloc[i]) {
+                        ring_alloc[i] = (uint8_t *)malloc((size_t)width * height * 2 + 128);
+                        if (!ring_alloc[i]) {
+                            ring_size = i;
+                            if (predecode_target > ring_size) predecode_target = ring_size;
+                            break;
+                        }
+                        ring_buf[i] = (uint8_t *)(((uintptr_t)ring_alloc[i] + 63) & ~(uintptr_t)63);
+                    }
+                }
+                break;
+            case STATE_PICTURE:
+                got_frame = 0;
+                skip_this_pic = 0;
+                if (started && use_sync && skip_b_frames && info->current_picture &&
+                    (info->current_picture->flags & PIC_MASK_CODING_TYPE) == PIC_FLAG_CODING_TYPE_B) {
+                    if (ring_count <= 2) {
+                        mpeg2_skip(dec, 1);
+                        skip_this_pic = 1;
+                        skipped_b++;
+                    } else {
+                        mpeg2_skip(dec, 0);
+                    }
+                } else {
+                    mpeg2_skip(dec, 0);
+                }
+#ifdef __amigaos__
+                if (started && ms) {
+                    uint64_t elapsed_a = get_time_us() - t0;
+                    uint64_t target_a = (elapsed_a + 220000ULL) * (uint64_t)ms->frequency / 1000000ULL;
+                    while (arne_can_write() && audio_samples < target_a) {
+                        LONG n = MPEGA_decode_frame(ms, pcm);
+                        if (n <= 0) break;
+                        arne_write_stereo(pcm[0], (ms->channels > 1) ? pcm[1] : pcm[0], (int)n);
+                        audio_frames++;
+                        audio_samples += (uint32_t)n;
+                    }
+                }
+#endif
+                break;
+            case STATE_SLICE:
+            case STATE_END:
+            case STATE_INVALID_END:
+                if (!got_frame && !skip_this_pic && info->display_fbuf && ring_size > 0) {
+                    got_frame = 1;
+                    if (display_opened) {
+                        saga_display_convert_yuv420(info->display_fbuf->buf[0],
+                                                    info->display_fbuf->buf[1],
+                                                    info->display_fbuf->buf[2],
+                                                    ring_buf[ring_wr],
+                                                    width, height);
+                    }
+                    ring_wr = (ring_wr + 1) % ring_size;
+                    ring_count++;
+
+                    if (!started && ring_count >= predecode_target) {
+                        printf("Pre-decoded %d frames into FastRAM ring (%d slots, %.1f MB)\n",
+                               ring_count, ring_size,
+                               (double)((size_t)ring_size * width * height * 2) / (1024.0 * 1024.0));
+                        t0 = get_time_us();
+                        started = 1;
+#ifdef __amigaos__
+                        if (ms) {
+                            /* Prime first chunk immediately (384 ms) without blocking */
+                            while (arne_can_write()) {
+                                LONG n = MPEGA_decode_frame(ms, pcm);
+                                if (n <= 0) break;
+                                arne_write_stereo(pcm[0], (ms->channels > 1) ? pcm[1] : pcm[0], (int)n);
+                                audio_frames++;
+                                audio_samples += (uint32_t)n;
+                            }
+                        }
+#endif
+                        if (display_opened) saga_display_flip_yuv422(ring_buf[ring_rd]);
+                        ring_rd = (ring_rd + 1) % ring_size;
+                        ring_count--;
+                        frames++;
+                    }
+                }
+                if (st == STATE_END) running = 0;
+                break;
+            default:
+                break;
+        }
+    }
+
+    if (!started && ring_count > 0) {
+        t0 = get_time_us();
+        started = 1;
+    }
+    /* Drain remaining pre-decoded frames smoothly at nominal frame rate */
+    while (ring_count > 0) {
+        if (use_sync) {
+            uint64_t target = t0 + (uint64_t)frames * frame_us;
+            while (get_time_us() < target) { /* pace */ }
+        }
+        if (display_opened) saga_display_flip_yuv422(ring_buf[ring_rd]);
+        ring_rd = (ring_rd + 1) % ring_size;
+        ring_count--;
+        frames++;
+#ifdef __amigaos__
+        if (ms) {
+            uint64_t elapsed_a = get_time_us() - t0;
+            uint64_t target_a = (elapsed_a + 220000ULL) * (uint64_t)ms->frequency / 1000000ULL;
+            while (arne_can_write() && audio_samples < target_a) {
+                LONG n = MPEGA_decode_frame(ms, pcm);
+                if (n <= 0) break;
+                arne_write_stereo(pcm[0], (ms->channels > 1) ? pcm[1] : pcm[0], (int)n);
+                audio_frames++;
+                audio_samples += (uint32_t)n;
+            }
+        }
+#endif
+    }
+    uint64_t t1 = get_time_us();
+    for (int i = 0; i < 16; i++) {
+        if (ring_alloc[i]) { free(ring_alloc[i]); ring_alloc[i] = NULL; ring_buf[i] = NULL; }
+    }
+    double ms_tot = (double)(t1 - t0) / 1000.0;
+    printf("Played %lu frames (+%lu B-skipped) (%lux%lu, %.2f fps nominal) in %.2f ms -> %.2f fps shown\n",
+           (unsigned long)frames, (unsigned long)skipped_b,
+           (unsigned long)width, (unsigned long)height,
+           1000000.0 / (double)frame_us, ms_tot,
+           (ms_tot > 0.0) ? ((double)frames * 1000.0 / ms_tot) : 0.0);
+    if (dt_cnt > 0) {
+        printf("Pacing: dt_min=%.1f ms dt_avg=%.1f ms dt_max=%.1f ms (>60ms: %lu) ring_min=%d vbls=%lu\n",
+               (double)dt_min / 1000.0, (double)dt_sum / (double)dt_cnt / 1000.0,
+               (double)dt_max / 1000.0, (unsigned long)dt_gt60, ring_min,
+               (unsigned long)saga_display_get_vbl_count());
+    }
+#ifdef __amigaos__
+    if (ms) {
+        arne_close();
+        printf("Audio decoded in lockstep: %lu frames, %lu samples\n",
+               (unsigned long)audio_frames, (unsigned long)audio_samples);
+        MPEGA_close(ms);
+    }
+    if (MPEGABase) { CloseLibrary(MPEGABase); MPEGABase = NULL; }
+    remove(tmp_audio);
+#endif
+    if (display_opened) saga_display_close();
+    mpeg2_close(dec);
+    demux_ps_free(&ps);
+    timer_cleanup();
+    return 0;
+}
