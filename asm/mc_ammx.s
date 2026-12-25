@@ -39,11 +39,33 @@ MC_PROLOG   macro
             xdef    _mc_reg_table
             xdef    _mc_put_o_16_reg
             xdef    _mc_put_o_8_reg
+            xdef    _mc_set_fast_mode
+
+            section data,data
+            cnop    0,4
 _mc_reg_table:
             dc.l    _mc_put_o_16_reg,_mc_put_x_16_reg,_mc_put_y_16_reg,_mc_put_xy_16_reg
             dc.l    _mc_put_o_8_reg, _mc_put_x_8_reg, _mc_put_y_8_reg, _mc_put_xy_8_reg
             dc.l    _mc_avg_o_16_reg,_mc_avg_x_16_reg,_mc_avg_y_16_reg,_mc_avg_xy_16_reg
             dc.l    _mc_avg_o_8_reg, _mc_avg_x_8_reg, _mc_avg_y_8_reg, _mc_avg_xy_8_reg
+
+            section code,code
+; void mc_set_fast_mode(int fast) — 0=100% bit-exact (default), 1=visually identical fast XY MC
+_mc_set_fast_mode:
+            lea     _mc_reg_table,a0
+            tst.l   4(sp)
+            bne.s   .msf_on
+            move.l  #_mc_put_xy_16_reg,12(a0)
+            move.l  #_mc_put_xy_8_reg,28(a0)
+            move.l  #_mc_avg_xy_16_reg,44(a0)
+            move.l  #_mc_avg_xy_8_reg,60(a0)
+            rts
+.msf_on:
+            move.l  #_mc_put_xy_16_fast_reg,12(a0)
+            move.l  #_mc_put_xy_8_fast_reg,28(a0)
+            move.l  #_mc_avg_xy_16_fast_reg,44(a0)
+            move.l  #_mc_avg_xy_8_fast_reg,60(a0)
+            rts
 
 ; Macro: exact avg4 of 8 bytes in E0, E1, E2, E3 -> E0
 ; Requires E15 = 0. Uses E4..E11 as scratch.
@@ -589,6 +611,123 @@ _mc_avg_xy_8_reg:
 
             HPAIR_8B (a1),1(a1),E8,E9
             AVG4_BYTE E12,E13,E8,E9
+            load    (a0),E4
+            pavgb   E4,E0,E0
+            store   E0,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts
+
+; ---- FAST XY (--fast quality switch: pavgb(pavgb(a,b), pavgb(c,d)), max +-1 LSB) ----
+HPAIR_FAST  macro
+            load    \1,E0
+            load    \2,E1
+            pavgb   E1,E0,\3
+            endm
+
+_mc_put_xy_16_fast_reg:
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1
+            HPAIR_FAST (a1),1(a1),E8
+            HPAIR_FAST 8(a1),9(a1),E10
+            adda.l  d0,a1
+.loop:
+            HPAIR_FAST (a1),1(a1),E12
+            pavgb   E12,E8,E0
+            store   E0,(a0)
+            HPAIR_FAST 8(a1),9(a1),E2
+            pavgb   E2,E10,E0
+            store   E0,8(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+
+            HPAIR_FAST (a1),1(a1),E8
+            pavgb   E8,E12,E0
+            store   E0,(a0)
+            HPAIR_FAST 8(a1),9(a1),E10
+            pavgb   E10,E2,E0
+            store   E0,8(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts
+
+_mc_put_xy_8_fast_reg:
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1
+            HPAIR_FAST (a1),1(a1),E8
+            adda.l  d0,a1
+.loop:
+            HPAIR_FAST (a1),1(a1),E12
+            pavgb   E12,E8,E0
+            store   E0,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+
+            HPAIR_FAST (a1),1(a1),E8
+            pavgb   E8,E12,E0
+            store   E0,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts
+
+_mc_avg_xy_16_fast_reg:
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1
+            HPAIR_FAST (a1),1(a1),E8
+            HPAIR_FAST 8(a1),9(a1),E10
+            adda.l  d0,a1
+.loop:
+            HPAIR_FAST (a1),1(a1),E12
+            pavgb   E12,E8,E0
+            load    (a0),E4
+            pavgb   E4,E0,E0
+            store   E0,(a0)
+            HPAIR_FAST 8(a1),9(a1),E2
+            pavgb   E2,E10,E0
+            load    8(a0),E4
+            pavgb   E4,E0,E0
+            store   E0,8(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+
+            HPAIR_FAST (a1),1(a1),E8
+            pavgb   E8,E12,E0
+            load    (a0),E4
+            pavgb   E4,E0,E0
+            store   E0,(a0)
+            HPAIR_FAST 8(a1),9(a1),E10
+            pavgb   E10,E2,E0
+            load    8(a0),E4
+            pavgb   E4,E0,E0
+            store   E0,8(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+            dbra    d1,.loop
+            rts
+
+_mc_avg_xy_8_fast_reg:
+            addq.l  #1,d1
+            lsr.l   #1,d1
+            subq.l  #1,d1
+            HPAIR_FAST (a1),1(a1),E8
+            adda.l  d0,a1
+.loop:
+            HPAIR_FAST (a1),1(a1),E12
+            pavgb   E12,E8,E0
+            load    (a0),E4
+            pavgb   E4,E0,E0
+            store   E0,(a0)
+            adda.l  d0,a1
+            adda.l  d0,a0
+
+            HPAIR_FAST (a1),1(a1),E8
+            pavgb   E8,E12,E0
             load    (a0),E4
             pavgb   E4,E0,E0
             store   E0,(a0)

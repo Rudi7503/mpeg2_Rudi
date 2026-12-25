@@ -6,6 +6,7 @@ ALWAYS powers OFF the A6000 in finally: (no exceptions!).
 Usage (Windows PowerShell):
   python tools/a6000_bench_safe.py bench         # vob_bench: 3 clips speed + exact CRC check
   python tools/a6000_bench_safe.py play          # vob_play: dvd_dump (normal + --fast-b) + test_pal_av
+  python tools/a6000_bench_safe.py fast          # compare exact default (CRCs) vs --fast mode
   python tools/a6000_bench_safe.py harnesses     # idct_harness + mc_harness
   python tools/a6000_bench_safe.py all           # harnesses + bench + play
 """
@@ -101,6 +102,28 @@ def main():
                 out = am("shell", f"RAM:vob_bench {clip}")
                 if exp.lower() not in out.lower():
                     failures.append(f"CRC MISMATCH on {clip}: expected {exp}")
+
+        if mode == "fast":
+            am("write", "RAM:vob_bench", os.path.join(PROJ, "vob_bench"))
+            am("write", "RAM:vob_play", os.path.join(PROJ, "vob_play"))
+            am("write", "RAM:dvd_dump.vob", os.path.join(PROJ, "tests", "dvd_dump_small.vob"))
+            am("write", "RAM:test_pal_250.m2v", os.path.join(PROJ, "tests", "test_pal_250.m2v"))
+            am("write", "RAM:test_il_pal.m2v", os.path.join(PROJ, "tests", "test_interlaced_pal.m2v"))
+
+            print("\n=== DEFAULT BIT-EXACT CRC CHECK ===", flush=True)
+            for clip, exp in EXPECTED_CRCS.items():
+                print(f"\n>>> vob_bench {clip} (expect {exp})", flush=True)
+                out = am("shell", f"RAM:vob_bench {clip}")
+                if exp.lower() not in out.lower():
+                    failures.append(f"CRC MISMATCH on {clip}: expected {exp}")
+
+            print("\n=== --FAST MODE SPEED (--no-crc) ===", flush=True)
+            for clip in ("RAM:dvd_dump.vob", "RAM:test_pal_250.m2v", "RAM:test_il_pal.m2v"):
+                print(f"\n>>> vob_bench {clip} --fast --no-crc", flush=True)
+                am("shell", f"RAM:vob_bench {clip} --fast --no-crc")
+
+            print("\n>>> RAM:vob_play RAM:dvd_dump.vob --fast", flush=True)
+            am("shell", "RAM:vob_play RAM:dvd_dump.vob --fast")
 
         if mode in ("play", "all"):
             am("write", "RAM:vob_play", os.path.join(PROJ, "vob_play"))

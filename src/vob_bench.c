@@ -197,7 +197,11 @@ int main(int argc, char **argv) {
     const char *dump_path = NULL;
     const char *verify_path = NULL;
     int no_crc = 0;
+#ifdef __m68k__
+extern void mc_set_fast_mode(int fast);
+#endif
     int use_display = 0;
+    int fast_mode = 0;
     int loops = 1;
 
     for (int i = 2; i < argc; i++) {
@@ -205,9 +209,13 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--verify") == 0 && i + 1 < argc) verify_path = argv[++i];
         else if (strcmp(argv[i], "--no-crc") == 0) no_crc = 1;
         else if (strcmp(argv[i], "--display") == 0) use_display = 1;
+        else if (strcmp(argv[i], "--fast") == 0) fast_mode = 1;
         else if (strcmp(argv[i], "--loops") == 0 && i + 1 < argc) loops = atoi(argv[++i]);
     }
     if (loops < 1) loops = 1;
+#ifdef __m68k__
+    mc_set_fast_mode(fast_mode);
+#endif
 
     FILE *f = fopen(in_path, "rb");
     if (!f) {

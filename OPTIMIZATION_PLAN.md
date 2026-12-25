@@ -147,5 +147,13 @@
 
 ## Vorgemerkte spätere Phasen
 - [ ] **Phase 7:** AC-3-Audio-Optimierung in `mpega_rudi_combo` (`9,8%` Live-Anteil auf `dvd_dump`).
-- [ ] **Phase 8:** Optionale visuell-identische Fast-Modi (`--fast`: 4-wide AMMX `pmulh`-Dequant, Mismatch-relaxed IDCT, Fast-XY-MC).
+- [ ] **Phase 8:** Optionale visuell-identische Fast-Modi (`--fast`-Switch in `vob_bench` & `vob_play`; Standard bleibt 100% bit-exakt!):
+  - [x] **8.1** `--fast` Quality-Switch (`_mc_set_fast_mode` in `asm/mc_ammx.s`, Fast-XY `pavgb` ohne Korrekturterm, max ±1 LSB):
+    - Default ohne `--fast`: alle 3 CRCs **100% bit-exakt** (`0x2882BAB4`, `0xFAF7A23F`, `0x0583A6A6`).
+    - `dvd_dump_small.vob --fast`: `7.031` → **`6.948 ms` (`25,74` → `26,05 fps`, −83 ms, 1,04× PAL!)**.
+    - `test_pal_250.m2v --fast`: **`6.005 ms` (`41,63 fps`)**.
+    - `test_interlaced_pal.m2v --fast`: `2.560` → **`2.552 ms` (`39,19 fps`, −8 ms)**.
+    - `vob_play dvd_dump_small.vob --fast`: `25,23` → **`25,32 fps shown`**, `132` shown / `48` B-skipped, `>60ms: 40`, `dt_max=92,4 ms`.
+  - [ ] **8.2** Mismatch-relaxed IDCT (`--fast`).
+  - [ ] **8.3** 4-wide AMMX-`pmulh`-Dequant (`--fast`, zielt auf 38–45 % VLC!).
 - [ ] **Phase 9:** Disk-Streaming für echte 1-GB-DVD-`.VOB`s, `CTRL-C`/Window-Close, Seek.

@@ -117,20 +117,27 @@ int main(int argc, char **argv) {
 
     timer_init();
 
+#ifdef __m68k__
+extern void mc_set_fast_mode(int fast);
+#endif
     const char *path = argv[1];
-    int use_display = 1, use_audio = 1, use_sync = 1, fast_b = 0;
+    int use_display = 1, use_audio = 1, use_sync = 1, fast_b = 0, fast_mode = 0;
     int predecode_target = 50;
     for (int i = 2; i < argc; i++) {
         if (strcmp(argv[i], "--no-display") == 0) use_display = 0;
         else if (strcmp(argv[i], "--no-audio") == 0) use_audio = 0;
         else if (strcmp(argv[i], "--no-sync") == 0) use_sync = 0;
         else if (strcmp(argv[i], "--fast-b") == 0) fast_b = 1;
+        else if (strcmp(argv[i], "--fast") == 0) fast_mode = 1;
         else if (strcmp(argv[i], "--predecode") == 0 && i + 1 < argc) {
             predecode_target = atoi(argv[++i]);
             if (predecode_target < 1) predecode_target = 1;
             if (predecode_target > 64) predecode_target = 64;
         }
     }
+#ifdef __m68k__
+    mc_set_fast_mode(fast_mode);
+#endif
 
     FILE *f = fopen(path, "rb");
     if (!f) { fprintf(stderr, "Failed to open %s\n", path); return 1; }
