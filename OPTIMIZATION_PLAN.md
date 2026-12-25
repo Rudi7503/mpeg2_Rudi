@@ -117,7 +117,10 @@
 - [x] `src/audio_arne.c`: SAGA Arne DMA Double-Buffer (`48 kHz` 16-Bit Stereo, auf A6000 verifiziert) + PiP1 Double-Buffering in `src/saga_display.c` (`11,05 fps` inkl. AC-3 + Arne DMA + PiP1).
 
 ## Phase 6: Profil-getriebene Bit-Exakte Optimierungen (Detailplan in `HANDOFF_PLAN.md`)
-- [ ] **6.1** `src/vob_play.c`: Ring-Bugfix (`ring_count >= ring_size - 1`, Cleanup `i < 64`).
+- [x] **6.1** `src/vob_play.c`: Ring-Bugfix (`ring_count >= ring_size - 1`, Cleanup `i < 64`).
+  - **A6000 `dvd_dump_small.vob` (normal + AC-3):** `19,33` → **`23,78 fps shown` (+23,0%)**, `124` Frames gezeigt / `56` B-skipped (vorher `96` / `84`), `dt_avg` `51,7` → **`41,9 ms`**, `dt_max` `110,7` → **`98,6 ms`**.
+  - **A6000 `dvd_dump_small.vob --fast-b`:** `27,25` → **`30,43 fps shown`** (`1.972 ms`, volle 29,97-fps-Echtzeit!), `ring_min` `0` → **`37`**, `dt_avg` `36,2` → **`30,3 ms`**, `>60ms: 5`.
+  - **A6000 `test_pal_av.vob` (PAL + MP2):** **`25,13 fps shown`**, `0` B-Drops, `dt_avg=39,9 ms`, `>60ms: 0`, `ring_min` `4` → **`48`**.
 - [ ] **6.2** `decode.c`: 68080/AMMX `copy_chunk` & `skip_chunk` Startcode-Scanner + Zero-Copy (`+5%–6%`, 8× schnelleres B-Skip).
 - [ ] **6.3** `slice_68080.s` / `mc_ammx.s`: Skipped-MB Row-Batching (`do_motion_zero`/`reuse`) + abgerolltes `put_o_8` (U+V vereint).
 - [ ] **6.4** `idct_ammx.s` / `vlc_68080.s`: Mismatch/Sparse-Fix (`IDCT_COPY` DC-only, Wegfall 16× `or.l`-Scan) + `IDCT_ADD` `STORE_ADD_ROW`-Pipelining.

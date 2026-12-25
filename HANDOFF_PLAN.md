@@ -154,16 +154,11 @@ Alle Werte sind Probe-korrigiert (`DP_START+STOP = 10,1 CCC`, `DP_INC = 2,0 CCC`
 
 ## 6. Konkreter Ausführungsplan: Phase 6 (strikt 1 Schritt pro A6000-Zyklus!)
 
-### Schritt 6.1 — `src/vob_play.c`: Ringpuffer-Blockade & Cleanup-Leak fixen *(Sofort-Fix, geringstes Risiko)*
-- **Problem (im Profil bewiesen):**
-  - [src/vob_play.c](src/vob_play.c) Zeile 217: `while (started && ring_count >= 5)` blockiert nach Start des 50-Frame-Rings den Decoder **1,34 Sekunden lang komplett**, bis `ring_count` auf 4 gefallen ist — erst dann trifft die schwere Action-Szene (`56–61 ms/f`) auf fast leeren Puffer (`ring_min=0`, 84 B-Drops)!
-  - [src/vob_play.c](src/vob_play.c) Zeile 442: `for (int i = 0; i < 16; i++)` leakt Slots `16..51` beim Beenden.
-- **Änderung:**
-  - Zeile 217: `while (started && ring_count >= ring_size - 1)` (Decoder nur pausieren, wenn der Ring wirklich voll ist; darunter läuft bereits der non-blocking Flip `if (started && ring_count > 0 && now >= next_t)`!).
-  - Hinweis: Prüfen, ob auch die B-Skip-Schwelle Zeile 307 (`ring_count <= 2`) sinnvoll bleibt (bei 50 Slots schützt `ring_count <= 2` sauber vor Leerlauf, ohne zu früh zu droppen!).
-  - Zeile 442: `for (int i = 0; i < 64; i++)`.
-- **Verifikation:** `make vob_play` → `python tools/a6000_bench_safe.py play`.
-- **Erwartung:** Deutlich weniger B-Drops und höhere Live-FPS auf `dvd_dump_small.vob`, `test_pal_av.vob` bleibt bei `25,13 fps / 0 Drops`.
+### Schritt 6.1 — `src/vob_play.c`: Ringpuffer-Blockade & Cleanup-Leak fixen *(ERLEDIGT & A6000-VERIFIZIERT)*
+- **Ergebnis auf A6000:**
+  - `dvd_dump_small.vob` (normal + AC-3): `19,33` → **`23,78 fps shown` (+23,0%)**, B-Skips `84` → **`56`** (`124` gezeigt), `dt_avg` `51,7` → **`41,9 ms`**.
+  - `dvd_dump_small.vob --fast-b`: `27,25` → **`30,43 fps shown`** (`ring_min` `0` → **`37`**, volle Echtzeit!).
+  - `test_pal_av.vob`: **`25,13 fps shown`**, 0 Drops, `ring_min` `4` → **`48`**.
 
 ### Schritt 6.2 — `copy_chunk` & `skip_chunk` in 68080/AMMX (oder Zero-Copy-Scanner) *(Ziel: +5%–6% auf ALLEN 3 Clips!)*
 - **Problem:** `third_party/libmpeg2/libmpeg2/decode.c` Zeilen 50–106 kopieren/scannen 5 MB Video-ES **1 Byte pro Schleifendurchlauf** → **`202K CCC/f` (4,8%) auf `dvd_dump`, `166K CCC/f` (6,1%) auf `test_pal_250`, `188K CCC/f` (6,6%) auf `test_il_pal`** + **`1,74 ms` pro geskipptem B-Frame**!

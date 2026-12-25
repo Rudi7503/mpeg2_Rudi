@@ -242,10 +242,9 @@ int main(int argc, char **argv) {
 #endif
 
     while (running) {
-        /* If ring buffer has plenty of frames (almost full), pace and flip
-         * EXACTLY at next_t BEFORE calling mpeg2_parse() so slow slices can
-         * never delay a ready frame! */
-        while (started && ring_count >= 5) {
+        /* Only pause decoding when the ring buffer is nearly full so the full
+         * pre-decoded headroom absorbs heavy scenes instead of draining to 4! */
+        while (started && ring_size > 1 && ring_count >= ring_size - 1) {
             uint64_t next_t = t0 + (uint64_t)frames * frame_us;
             uint64_t now = get_time_us();
             if (use_sync && now < next_t) {
@@ -436,7 +435,7 @@ int main(int argc, char **argv) {
 #endif
     }
     uint64_t t1 = get_time_us();
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < 64; i++) {
         if (ring_alloc[i]) { free(ring_alloc[i]); ring_alloc[i] = NULL; ring_buf[i] = NULL; }
     }
     double ms_tot = (double)(t1 - t0) / 1000.0;
