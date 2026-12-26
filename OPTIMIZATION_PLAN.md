@@ -160,5 +160,10 @@
     - `test_pal_250.m2v --fast`: `6.005` → **`5.852 ms` (`41,63` → `42,72 fps`, −153 ms / +2,6%, 1,71× PAL!)**.
     - `test_interlaced_pal.m2v --fast`: `2.552` → **`2.481 ms` (`39,19` → `40,31 fps`, −71 ms / +2,9%, 1,61× PAL!)**.
     - `vob_play dvd_dump_small.vob --fast`: `25,32` → **`25,55 fps shown`**, `dt_avg=39,0 ms`, `>60ms: 37`, `dt_max=92,1 ms`.
-  - [ ] **8.3** 4-wide AMMX-`pmulh`-Dequant (`--fast`, zielt auf 38–45 % VLC!).
+  - [x] **8.3** 4-wide AMMX-`pmull`-Dequant (`_vlc_set_fast_mode` in `asm/vlc_68080.s`, `_vlc_non_intra_fast_reg` ohne `mulu.w`/`quant_matrix`-Load/Saturate/Mismatch im Innerloop, 0 ungerade `.s`-Branches):
+    - Default ohne `--fast`: alle 3 CRCs **100% bit-exakt** (`0x2882BAB4`, `0xFAF7A23F`, `0x0583A6A6`).
+    - `dvd_dump_small.vob --fast`: `6.922` → **`6.874 ms` (`26,15` → `26,33 fps`, −48 ms, 1,05× PAL!)**.
+    - `test_pal_250.m2v --fast`: `5.852` → **`5.365 ms` (`42,72` → `46,60 fps`, −487 ms / +9,1%, 1,86× PAL, 4,04× vs. C-Baseline!)**.
+    - `test_interlaced_pal.m2v --fast`: `2.481` → **`2.284 ms` (`40,31` → `43,78 fps`, −197 ms / +8,6%, 1,75× PAL!)**.
+    - `vob_play dvd_dump_small.vob --fast`: `25,55` → **`25,69 fps shown`**, `133` shown / **`47`** B-skipped, `dt_avg=38,7 ms`, `dt_max` `92,1` → **`86,8 ms`**.
 - [ ] **Phase 9:** Disk-Streaming für echte 1-GB-DVD-`.VOB`s, `CTRL-C`/Window-Close, Seek.

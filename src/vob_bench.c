@@ -200,6 +200,7 @@ int main(int argc, char **argv) {
 #ifdef __m68k__
 extern void mc_set_fast_mode(int fast);
 extern void idct_set_fast_mode(int fast);
+extern void vlc_set_fast_mode(int fast);
 #endif
     int use_display = 0;
     int fast_mode = 0;
@@ -217,6 +218,7 @@ extern void idct_set_fast_mode(int fast);
 #ifdef __m68k__
     mc_set_fast_mode(fast_mode);
     idct_set_fast_mode(fast_mode);
+    vlc_set_fast_mode(fast_mode);
 #endif
 
     FILE *f = fopen(in_path, "rb");

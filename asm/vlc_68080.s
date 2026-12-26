@@ -12,6 +12,17 @@
             xdef    _vlc_non_intra_reg
             xdef    _vlc_b14_reg
             xdef    _vlc_b15_reg
+            xdef    _vlc_set_fast_mode
+
+            section data,data
+_g_vlc_fast:
+            dc.l    0
+
+            section code,code
+; void vlc_set_fast_mode(int fast) — 0=100% bit-exact (default), 1=deferred AMMX pmull dequant
+_vlc_set_fast_mode:
+            move.l  4(sp),_g_vlc_fast
+            rts
 
             xref    _DCT_13
             xref    _DCT_15
@@ -83,6 +94,8 @@ _get_non_intra_block_68080:
 ; Clobbers: d2-d6, a5, a6. Returns: d0/d1/a0 updated, d2 = i (last).
             cnop    0,16
 _vlc_non_intra_reg:
+            tst.l   _g_vlc_fast
+            bne.w   _vlc_non_intra_fast_reg
             lea     _DCT_B14AC_10FAST,a6 ; combined 10-bit B14AC+B14_8+B14_10 LUT (4KB)
             moveq   #-1,d2              ; d2 = i = -1
             moveq   #-1,d3              ; d3 = mismatch = -1
@@ -644,3 +657,172 @@ _vlc_b14_reg:
             rts
 
             include "asm/vlc_fast_lut.inc"
+
+            section code,code
+; Fast deferred-dequant non-intra VLC (--fast mode):
+; Inner loop stores signed (2*level+1) with ZERO mulu.w, ZERO quant_matrix load, ZERO sat check!
+; Exit runs 16x 4-wide AMMX pmull + (>>1) over the 64-entry block.
+            cnop    0,16
+_vlc_non_intra_fast_reg:
+            lea     _DCT_B14AC_10FAST,a6
+            moveq   #-1,d2              ; i = -1
+            moveq   #0,d3               ; flag: 0=clean deferred, !=0=escape happened (exact fallback)
+
+            NEEDBITS_M
+            lea     _DCT_B14DC_8FAST,a5
+            move.l  d0,d4
+            swap    d4
+            lsr.w   #6,d4
+            andi.w  #$3FC,d4
+            adda.w  d4,a5
+            moveq   #0,d4
+            move.b  (a5),d4
+            add.l   d4,d2
+            cmp.l   d7,d2
+            bge.w   .nf_slow_or_done
+            bra.s   .nf_normal
+
+.nf_loop:
+            FAST_TAB a6,20,$FFC
+            moveq   #0,d4
+            move.b  (a5),d4
+            add.l   d4,d2
+            cmp.l   d7,d2
+            bge.w   .nf_slow_or_done
+
+.nf_normal:
+            move.b  (a2,d2.l),d4        ; j = scan[i]
+            moveq   #0,d5
+            move.b  2(a5),d5            ; len
+            add.l   d4,d4               ; j * 2
+            lsl.l   d5,d0               ; bit_buf <<= len
+            addq.l  #1,d5
+            add.l   d5,d1               ; bits += len + 1
+            moveq   #0,d5
+            move.b  1(a5),d5            ; level (1..40)
+            add.l   d5,d5
+            addq.l  #1,d5               ; 2*level + 1
+            tst.l   d0                  ; sign bit
+            bpl.s   .nf_pos
+            neg.w   d5                  ; -(2*level + 1)
+.nf_pos:
+            move.w  d5,(a1,d4.l)        ; dest[j] = +-(2*level + 1)
+            add.l   d0,d0
+            tst.l   d1
+            ble.s   .nf_loop
+            moveq   #0,d4
+            move.w  (a0)+,d4
+            lsl.l   d1,d4
+            or.l    d4,d0
+            moveq   #16,d4
+            sub.l   d4,d1
+            bra.s   .nf_loop
+
+.nf_slow_or_done:
+            cmpi.w  #255,d4
+            bne.s   .nf_check_esc
+            sub.l   d4,d2
+            cmpi.l  #$02000000,d0
+            blo.w   .nf_lt_0200
+            FAST_TAB a6,20,$FFC
+            moveq   #0,d4
+            move.b  (a5),d4
+            add.l   d4,d2
+            cmp.l   d7,d2
+            blt.w   .nf_normal
+            bra.w   .nf_done
+
+.nf_check_esc:
+            cmpi.w  #65,d4
+            bne.w   .nf_done
+            move.l  d0,d4
+            lsl.l   #6,d4
+            moveq   #26,d5
+            lsr.l   d5,d4
+            moveq   #64,d5
+            sub.l   d5,d4
+            add.l   d4,d2
+            cmp.l   d7,d2
+            bge.w   .nf_done
+            lsl.l   #8,d0
+            lsl.l   #4,d0
+            moveq   #12,d5
+            add.l   d5,d1
+            NEEDBITS_M
+            moveq   #0,d4
+            move.b  (a2,d2.l),d4
+            move.l  d0,d5
+            moveq   #20,d6
+            asr.l   d6,d5               ; SBITS(bit_buf, 12)
+            tst.l   d0
+            bpl.s   .nf_escp
+            subq.l  #1,d5
+.nf_escp:
+            add.l   d5,d5
+            addq.l  #1,d5               ; signed (2*s+1)
+            add.l   d4,d4
+            move.w  d5,(a1,d4.l)        ; deferred! (pmull handles it at exit)
+            lsl.l   #8,d0
+            lsl.l   #4,d0
+            moveq   #12,d5
+            add.l   d5,d1
+            NEEDBITS_M
+            bra.w   .nf_loop
+
+.nf_lt_0200:
+            cmpi.l  #$00800000,d0
+            blo.s   .nf_lt_0080
+            TAB_LOOKUP _DCT_13,19,16
+            moveq   #0,d4
+            move.b  (a5),d4
+            add.l   d4,d2
+            cmp.l   d7,d2
+            blt.w   .nf_normal
+            bra.w   .nf_done
+
+.nf_lt_0080:
+            cmpi.l  #$00200000,d0
+            blo.s   .nf_lt_0020
+            TAB_LOOKUP _DCT_15,17,16
+            moveq   #0,d4
+            move.b  (a5),d4
+            add.l   d4,d2
+            cmp.l   d7,d2
+            blt.w   .nf_normal
+            bra.w   .nf_done
+
+.nf_lt_0020:
+            TAB_LOOKUP _DCT_16,16,0
+            swap    d0
+            clr.w   d0
+            moveq   #0,d4
+            move.w  (a0)+,d4
+            moveq   #16,d5
+            add.l   d1,d5
+            lsl.l   d5,d4
+            or.l    d4,d0
+            moveq   #0,d4
+            move.b  (a5),d4
+            add.l   d4,d2
+            cmp.l   d7,d2
+            blt.w   .nf_normal
+
+.nf_done:
+            moveq   #0,d5
+            move.b  2(a5),d5
+            lsl.l   d5,d0
+            add.l   d5,d1
+
+            ; Deferred 4-wide AMMX dequant: dest[k] = (dest[k] * quant_matrix[k]) >> 1
+            ; (a1=DCTblock, a3=quant_matrix — both untouched after return!)
+            movea.l a1,a5
+            movea.l a3,a6
+            rept    16
+            load    (a5),E0
+            load    (a6)+,E1
+            pmull   E1,E0,E0
+            pmulh.w #16384,E0,E0
+            paddw   E0,E0,E0
+            store   E0,(a5)+
+            endr
+            rts
