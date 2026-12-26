@@ -238,62 +238,77 @@ extern void vlc_set_fast_mode(int fast);
     if (ring_size > 64) ring_size = 64;
     uint8_t *ring_alloc[64];
     uint8_t *ring_buf[64];
+    uint8_t *ring_disp[64];
     memset(ring_alloc, 0, sizeof(ring_alloc));
     memset(ring_buf, 0, sizeof(ring_buf));
+    memset(ring_disp, 0, sizeof(ring_disp));
     int ring_rd = 0, ring_wr = 0, ring_count = 0;
     int started = 0;
+    int vbl_ring_on = 0;
+    int rff_half = 0; /* 3:2 pulldown: accumulates extra half-frames from nb_fields == 3 */
     uint64_t t0 = 0;
+    uint64_t vbl_t0 = get_time_us();
+    uint32_t vbl_c0 = saga_display_get_vbl_count();
 
 #ifdef __amigaos__
     static WORD pcm_l[MPEGA_PCM_SIZE], pcm_r[MPEGA_PCM_SIZE];
     WORD *pcm[MPEGA_MAX_CHANNELS] = { pcm_l, pcm_r };
     uint32_t audio_frames = 0, audio_samples = 0;
+    int audio_eof = 0;
 #endif
 
     while (running) {
-        /* Only pause decoding when the ring buffer is nearly full so the full
-         * pre-decoded headroom absorbs heavy scenes instead of draining to 4! */
-        while (started && ring_size > 1 && ring_count >= ring_size - 1) {
-            uint64_t next_t = t0 + (uint64_t)frames * frame_us;
-            uint64_t now = get_time_us();
-            if (use_sync && now < next_t) {
-                /* Wait precisely while keeping audio buffer topped up */
+        if (vbl_ring_on) {
+            /* VBL interrupt consumes ring_rd hardware-accurately even during 75ms I-frames! */
+            int rd = saga_display_vbl_ring_get_rd();
+            ring_count = (ring_wr - rd + ring_size) % ring_size;
+            if (ring_count < ring_min) ring_min = ring_count;
+            ring_rd = rd;
+            frames = saga_display_vbl_ring_get_shown();
+
+            /* Pause decoding only when the ring is nearly full; keep audio fed smoothly! */
+            while (ring_size > 1 && ring_count >= ring_size - 1) {
 #ifdef __amigaos__
-                if (ms) {
-                    uint64_t elapsed_a = now - t0;
-                    uint64_t target_a = (elapsed_a + 220000ULL) * (uint64_t)ms->frequency / 1000000ULL;
-                    if (arne_can_write() && audio_samples < target_a) {
+                if (ms && !audio_eof) {
+                    uint64_t elapsed_a = get_time_us() - t0;
+                    uint64_t target_a = (elapsed_a + 600000ULL) * (uint64_t)ms->frequency / 1000000ULL;
+                    while (arne_can_write() && audio_samples < target_a) {
                         LONG n = MPEGA_decode_frame(ms, pcm);
                         if (n > 0) {
                             arne_write_stereo(pcm[0], (ms->channels > 1) ? pcm[1] : pcm[0], (int)n);
                             audio_frames++;
                             audio_samples += (uint32_t)n;
-                        }
+                        } else { audio_eof = 1; break; }
                     }
                 }
 #endif
-                continue;
+                rd = saga_display_vbl_ring_get_rd();
+                ring_count = (ring_wr - rd + ring_size) % ring_size;
+                ring_rd = rd;
+                frames = saga_display_vbl_ring_get_shown();
             }
-            if (display_opened) saga_display_flip_yuv422(ring_buf[ring_rd]);
-            if (last_flip_us) {
-                uint32_t dt = (uint32_t)(now - last_flip_us);
-                if (dt < dt_min) dt_min = dt;
-                if (dt > dt_max) dt_max = dt;
-                if (dt > 60000u) dt_gt60++;
-                dt_sum += dt; dt_cnt++;
-            }
-            last_flip_us = now;
-            ring_rd = (ring_rd + 1) % ring_size;
-            ring_count--;
-            if (ring_count < ring_min) ring_min = ring_count;
-            frames++;
-        }
-
-        /* Non-blocking flip of any frame whose presentation timestamp has arrived */
-        if (started && ring_count > 0) {
-            uint64_t now = get_time_us();
-            uint64_t next_t = t0 + (uint64_t)frames * frame_us;
-            if (!use_sync || now >= next_t) {
+        } else {
+            /* Fallback pacing when --no-display or --no-sync */
+            while (started && ring_size > 1 && ring_count >= ring_size - 1) {
+                uint64_t next_t = t0 + (uint64_t)frames * frame_us;
+                uint64_t now = get_time_us();
+                if (use_sync && now < next_t) {
+#ifdef __amigaos__
+                    if (ms && !audio_eof) {
+                        uint64_t elapsed_a = now - t0;
+                        uint64_t target_a = (elapsed_a + 600000ULL) * (uint64_t)ms->frequency / 1000000ULL;
+                        while (arne_can_write() && audio_samples < target_a) {
+                            LONG n = MPEGA_decode_frame(ms, pcm);
+                            if (n > 0) {
+                                arne_write_stereo(pcm[0], (ms->channels > 1) ? pcm[1] : pcm[0], (int)n);
+                                audio_frames++;
+                                audio_samples += (uint32_t)n;
+                            } else { audio_eof = 1; break; }
+                        }
+                    }
+#endif
+                    continue;
+                }
                 if (display_opened) saga_display_flip_yuv422(ring_buf[ring_rd]);
                 if (last_flip_us) {
                     uint32_t dt = (uint32_t)(now - last_flip_us);
@@ -307,6 +322,26 @@ extern void vlc_set_fast_mode(int fast);
                 ring_count--;
                 if (ring_count < ring_min) ring_min = ring_count;
                 frames++;
+            }
+
+            if (started && ring_count > 0) {
+                uint64_t now = get_time_us();
+                uint64_t next_t = t0 + (uint64_t)frames * frame_us;
+                if (!use_sync || now >= next_t) {
+                    if (display_opened) saga_display_flip_yuv422(ring_buf[ring_rd]);
+                    if (last_flip_us) {
+                        uint32_t dt = (uint32_t)(now - last_flip_us);
+                        if (dt < dt_min) dt_min = dt;
+                        if (dt > dt_max) dt_max = dt;
+                        if (dt > 60000u) dt_gt60++;
+                        dt_sum += dt; dt_cnt++;
+                    }
+                    last_flip_us = now;
+                    ring_rd = (ring_rd + 1) % ring_size;
+                    ring_count--;
+                    if (ring_count < ring_min) ring_min = ring_count;
+                    frames++;
+                }
             }
         }
 
@@ -327,6 +362,8 @@ extern void vlc_set_fast_mode(int fast);
                 }
                 if (use_display && !display_opened) {
                     display_opened = (saga_display_open(width, height) == 0);
+                    vbl_t0 = get_time_us();
+                    vbl_c0 = saga_display_get_vbl_count();
                 }
                 for (int i = 0; i < ring_size; i++) {
                     if (!ring_alloc[i]) {
@@ -349,6 +386,24 @@ extern void vlc_set_fast_mode(int fast);
                         mpeg2_skip(dec, 1);
                         skip_this_pic = 1;
                         skipped_b++;
+                        if (vbl_ring_on && ring_size > 0 && ring_count < ring_size - 1) {
+                            /* 0-copy hold slot: VBL keeps showing previous frame for 1 frame period */
+                            ring_disp[ring_wr] = NULL;
+                            ring_wr = (ring_wr + 1) % ring_size;
+                            if (info->current_picture->nb_fields == 3) {
+                                rff_half++;
+                                if (rff_half >= 2) {
+                                    rff_half -= 2;
+                                    int cur_cnt = (ring_wr - saga_display_vbl_ring_get_rd() + ring_size) % ring_size;
+                                    if (cur_cnt < ring_size - 1) {
+                                        ring_disp[ring_wr] = NULL;
+                                        ring_wr = (ring_wr + 1) % ring_size;
+                                    }
+                                }
+                            }
+                            saga_display_vbl_ring_set_wr(ring_wr);
+                            ring_count = (ring_wr - saga_display_vbl_ring_get_rd() + ring_size) % ring_size;
+                        }
                     } else {
                         mpeg2_skip(dec, 0);
                     }
@@ -356,15 +411,17 @@ extern void vlc_set_fast_mode(int fast);
                     mpeg2_skip(dec, 0);
                 }
 #ifdef __amigaos__
-                if (started && ms) {
+                if (started && ms && !audio_eof) {
+                    /* Fill pending Arne DMA chunk without blocking; VBL interrupt flips video independently! */
                     uint64_t elapsed_a = get_time_us() - t0;
-                    uint64_t target_a = (elapsed_a + 220000ULL) * (uint64_t)ms->frequency / 1000000ULL;
+                    uint64_t target_a = (elapsed_a + 600000ULL) * (uint64_t)ms->frequency / 1000000ULL;
                     while (arne_can_write() && audio_samples < target_a) {
                         LONG n = MPEGA_decode_frame(ms, pcm);
-                        if (n <= 0) break;
-                        arne_write_stereo(pcm[0], (ms->channels > 1) ? pcm[1] : pcm[0], (int)n);
-                        audio_frames++;
-                        audio_samples += (uint32_t)n;
+                        if (n > 0) {
+                            arne_write_stereo(pcm[0], (ms->channels > 1) ? pcm[1] : pcm[0], (int)n);
+                            audio_frames++;
+                            audio_samples += (uint32_t)n;
+                        } else { audio_eof = 1; break; }
                     }
                 }
 #endif
@@ -381,8 +438,26 @@ extern void vlc_set_fast_mode(int fast);
                                                     ring_buf[ring_wr],
                                                     width, height);
                     }
+                    ring_disp[ring_wr] = ring_buf[ring_wr];
                     ring_wr = (ring_wr + 1) % ring_size;
-                    ring_count++;
+                    if (vbl_ring_on) {
+                        /* 3:2 pulldown (soft-telecine NTSC cinema DVDs): nb_fields==3 means +0.5 frame */
+                        if (info->display_picture && info->display_picture->nb_fields == 3) {
+                            rff_half++;
+                            if (rff_half >= 2) {
+                                rff_half -= 2;
+                                int cur_cnt = (ring_wr - saga_display_vbl_ring_get_rd() + ring_size) % ring_size;
+                                if (cur_cnt < ring_size - 1) {
+                                    ring_disp[ring_wr] = NULL;
+                                    ring_wr = (ring_wr + 1) % ring_size;
+                                }
+                            }
+                        }
+                        saga_display_vbl_ring_set_wr(ring_wr);
+                        ring_count = (ring_wr - saga_display_vbl_ring_get_rd() + ring_size) % ring_size;
+                    } else {
+                        ring_count++;
+                    }
 
                     if (!started && ring_count >= predecode_target) {
                         printf("Pre-decoded %d frames into FastRAM ring (%d slots, %.1f MB)\n",
@@ -390,6 +465,22 @@ extern void vlc_set_fast_mode(int fast);
                                (double)((size_t)ring_size * width * height * 2) / (1024.0 * 1024.0));
                         t0 = get_time_us();
                         started = 1;
+                        if (display_opened && use_sync) {
+                            uint64_t dt_pre = t0 - vbl_t0;
+                            uint32_t dvbl = saga_display_get_vbl_count() - vbl_c0;
+                            uint32_t vbl_hz_x1000 = (dt_pre >= 100000ULL && dvbl >= 5)
+                                ? (uint32_t)((uint64_t)dvbl * 1000000000ULL / dt_pre)
+                                : 50000U;
+                            if (vbl_hz_x1000 >= 48000U && vbl_hz_x1000 <= 52000U) vbl_hz_x1000 = 50000U;
+                            else if (vbl_hz_x1000 >= 58000U && vbl_hz_x1000 <= 62000U) vbl_hz_x1000 = 60000U;
+                            uint32_t fps_x1000 = (frame_us > 0) ? (uint32_t)(1000000000ULL / frame_us) : 25000U;
+                            if (vbl_hz_x1000 < fps_x1000) vbl_hz_x1000 = fps_x1000;
+                            printf("VBL Ring Flip enabled: %lu.%03lu fps on %lu.%03lu Hz VBL\n",
+                                   (unsigned long)(fps_x1000/1000), (unsigned long)(fps_x1000%1000),
+                                   (unsigned long)(vbl_hz_x1000/1000), (unsigned long)(vbl_hz_x1000%1000));
+                            saga_display_vbl_ring_start(ring_disp, ring_size, fps_x1000, vbl_hz_x1000, ring_rd, ring_wr);
+                            vbl_ring_on = 1;
+                        }
 #ifdef __amigaos__
                         if (ms) {
                             /* Prime first chunk immediately (384 ms) without blocking */
@@ -402,10 +493,12 @@ extern void vlc_set_fast_mode(int fast);
                             }
                         }
 #endif
-                        if (display_opened) saga_display_flip_yuv422(ring_buf[ring_rd]);
-                        ring_rd = (ring_rd + 1) % ring_size;
-                        ring_count--;
-                        frames++;
+                        if (!vbl_ring_on) {
+                            if (display_opened) saga_display_flip_yuv422(ring_buf[ring_rd]);
+                            ring_rd = (ring_rd + 1) % ring_size;
+                            ring_count--;
+                            frames++;
+                        }
                     }
                 }
                 if (st == STATE_END) running = 0;
@@ -420,7 +513,27 @@ extern void vlc_set_fast_mode(int fast);
         started = 1;
     }
     /* Drain remaining pre-decoded frames smoothly at nominal frame rate */
-    while (ring_count > 0) {
+    if (vbl_ring_on) {
+        while (saga_display_vbl_ring_get_rd() != ring_wr) {
+#ifdef __amigaos__
+            if (ms && !audio_eof) {
+                uint64_t elapsed_a = get_time_us() - t0;
+                uint64_t target_a = (elapsed_a + 600000ULL) * (uint64_t)ms->frequency / 1000000ULL;
+                while (arne_can_write() && audio_samples < target_a) {
+                    LONG n = MPEGA_decode_frame(ms, pcm);
+                    if (n > 0) {
+                        arne_write_stereo(pcm[0], (ms->channels > 1) ? pcm[1] : pcm[0], (int)n);
+                        audio_frames++;
+                        audio_samples += (uint32_t)n;
+                    } else { audio_eof = 1; break; }
+                }
+            }
+#endif
+        }
+        frames = saga_display_vbl_ring_get_shown();
+        saga_display_vbl_ring_stop();
+        vbl_ring_on = 0;
+    } else while (ring_count > 0) {
         if (use_sync) {
             uint64_t target = t0 + (uint64_t)frames * frame_us;
             while (get_time_us() < target) { /* pace */ }
@@ -432,13 +545,14 @@ extern void vlc_set_fast_mode(int fast);
 #ifdef __amigaos__
         if (ms) {
             uint64_t elapsed_a = get_time_us() - t0;
-            uint64_t target_a = (elapsed_a + 220000ULL) * (uint64_t)ms->frequency / 1000000ULL;
+            uint64_t target_a = (elapsed_a + 600000ULL) * (uint64_t)ms->frequency / 1000000ULL;
             while (arne_can_write() && audio_samples < target_a) {
                 LONG n = MPEGA_decode_frame(ms, pcm);
-                if (n <= 0) break;
-                arne_write_stereo(pcm[0], (ms->channels > 1) ? pcm[1] : pcm[0], (int)n);
-                audio_frames++;
-                audio_samples += (uint32_t)n;
+                if (n > 0) {
+                    arne_write_stereo(pcm[0], (ms->channels > 1) ? pcm[1] : pcm[0], (int)n);
+                    audio_frames++;
+                    audio_samples += (uint32_t)n;
+                }
             }
         }
 #endif
@@ -458,6 +572,9 @@ extern void vlc_set_fast_mode(int fast);
                (double)dt_min / 1000.0, (double)dt_sum / (double)dt_cnt / 1000.0,
                (double)dt_max / 1000.0, (unsigned long)dt_gt60, ring_min,
                (unsigned long)saga_display_get_vbl_count());
+    } else if (ring_min < 999) {
+        printf("Pacing: VBL-Ring ring_min=%d vbls=%lu\n",
+               ring_min, (unsigned long)saga_display_get_vbl_count());
     }
 #ifdef __amigaos__
     if (ms) {

@@ -39,12 +39,39 @@ static int g_vbl_active = 0;
 static volatile uint32_t g_vbl_count = 0;
 static volatile uint32_t g_vbl_pending_ptr = 0;
 
+/* Lock-free VBL Ring Flip queue (single producer: main thread, single consumer: INTB_VERTB) */
+static uint8_t * const *g_vbl_ring = NULL;
+static volatile int g_vbl_ring_size = 0;
+static volatile int g_vbl_ring_rd = 0;
+static volatile int g_vbl_ring_wr = 0;
+static volatile uint32_t g_vbl_frames_shown = 0;
+static volatile uint32_t g_vbl_step_num = 25000;
+static volatile uint32_t g_vbl_step_den = 50000;
+static volatile uint32_t g_vbl_accum = 0;
+static volatile int g_vbl_ring_active = 0;
+
 static int saga_vbl_server(void) {
     g_vbl_count++;
-    uint32_t ptr = g_vbl_pending_ptr;
-    if (ptr) {
-        SAGA_PIP1_POINTER = ptr;
-        g_vbl_pending_ptr = 0;
+    if (g_vbl_ring_active && g_vbl_ring && g_vbl_ring_size > 0) {
+        g_vbl_accum += g_vbl_step_num;
+        if (g_vbl_accum >= g_vbl_step_den) {
+            g_vbl_accum -= g_vbl_step_den;
+            int rd = g_vbl_ring_rd;
+            if (rd != g_vbl_ring_wr) {
+                uint8_t *ptr = g_vbl_ring[rd];
+                if (ptr) SAGA_PIP1_POINTER = (uint32_t)ptr;
+                rd++;
+                if (rd >= g_vbl_ring_size) rd = 0;
+                g_vbl_ring_rd = rd;
+                g_vbl_frames_shown++;
+            }
+        }
+    } else {
+        uint32_t ptr = g_vbl_pending_ptr;
+        if (ptr) {
+            SAGA_PIP1_POINTER = ptr;
+            g_vbl_pending_ptr = 0;
+        }
     }
     return 0; /* Z flag set -> chain continues */
 }
@@ -158,6 +185,39 @@ uint32_t saga_display_get_vbl_count(void) {
     return g_vbl_count;
 }
 
+void saga_display_vbl_ring_start(uint8_t * const *ring_buf, int ring_size,
+                                 uint32_t target_fps_x1000, uint32_t vbl_hz_x1000,
+                                 int initial_rd, int initial_wr) {
+    g_vbl_ring_active = 0;
+    g_vbl_ring = ring_buf;
+    g_vbl_ring_size = ring_size;
+    g_vbl_ring_rd = initial_rd;
+    g_vbl_ring_wr = initial_wr;
+    g_vbl_frames_shown = 0;
+    g_vbl_step_num = target_fps_x1000 ? target_fps_x1000 : 25000U;
+    g_vbl_step_den = (vbl_hz_x1000 >= 20000U && vbl_hz_x1000 <= 240000U) ? vbl_hz_x1000 : 50000U;
+    g_vbl_accum = g_vbl_step_den; /* flip immediately on very next VBL */
+    g_vbl_ring_active = 1;
+}
+
+void saga_display_vbl_ring_set_wr(int wr) {
+    g_vbl_ring_wr = wr;
+}
+
+int saga_display_vbl_ring_get_rd(void) {
+    return g_vbl_ring_rd;
+}
+
+uint32_t saga_display_vbl_ring_get_shown(void) {
+    return g_vbl_frames_shown;
+}
+
+void saga_display_vbl_ring_stop(void) {
+    g_vbl_ring_active = 0;
+    g_vbl_ring = NULL;
+    g_vbl_ring_size = 0;
+}
+
 void saga_display_show_yuv420(const uint8_t *y, const uint8_t *u, const uint8_t *v,
                                 uint32_t width, uint32_t height) {
     uint8_t *dst_buf = g_pip_buf[g_cur_buf];
@@ -227,6 +287,8 @@ int saga_display_test_ammx(void) {
 }
 
 void saga_display_close(void) {
+    g_vbl_ring_active = 0;
+    g_vbl_ring = NULL;
     if (g_vbl_active) {
         g_vbl_pending_ptr = 0;
         RemIntServer(INTB_VERTB, &g_vbl_int);
