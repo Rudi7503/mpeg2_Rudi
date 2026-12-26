@@ -163,4 +163,5 @@
     - `test_interlaced_pal.m2v --fast`: **`2.491 ms` (`40,15 fps`, 1,61× PAL, +1,08 fps vs. exakt)**.
     - `vob_play dvd_dump_small.vob --fast`: **`25,39 fps shown`**, `132` shown / `48` B-skipped, `dt_avg=39,2 ms`, `dt_max=88,6 ms`, `>60ms: 38`.
     - *(Ohne Escape-Fallback lief `pmull` auf `test_pal_250`/`test_il_pal` ab Frame #5 über: `max_err=255` — durch Overflow-Guard 100% behoben!)*
+    - *(Verworfen: Intra `B15`/`B14` `pmull` war zwar sauber [`>10: 0`, `MSE=0,213–0,444`], aber auf allen 3 Clips langsamer: `+141 ms` VOB [`7.141 ms`], `+135 ms` PAL [`5.995 ms`], `+54 ms` IL [`2.545 ms`] — weil Intra-Blöcke nur ~4,4–5,3 AC-Koeffizienten haben und 16× `load/pmull/store` teurer als 5 skalare `mulu.w` sind! Sauber revertiert.)*
 - [ ] **Phase 9:** Disk-Streaming für echte 1-GB-DVD-`.VOB`s, `CTRL-C`/Window-Close, Seek.
