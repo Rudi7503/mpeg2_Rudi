@@ -96,6 +96,7 @@ _get_non_intra_block_68080:
 _vlc_non_intra_reg:
             tst.l   _g_vlc_fast
             bne.w   _vlc_non_intra_fast_reg
+vlc_ni_exact:
             lea     _DCT_B14AC_10FAST,a6 ; combined 10-bit B14AC+B14_8+B14_10 LUT (4KB)
             moveq   #-1,d2              ; d2 = i = -1
             moveq   #-1,d3              ; d3 = mismatch = -1
@@ -664,9 +665,15 @@ _vlc_b14_reg:
 ; Exit runs 16x 4-wide AMMX pmull + (>>1) over the 64-entry block.
             cnop    0,16
 _vlc_non_intra_fast_reg:
+            ; Guard: pmull wraps if |(2*level+1)*q_j| > 32767.
+            ; For normal B14AC codes, max level=40 => 2*40+1=81; 81*400=32400 < 32767!
+            ; Also fallback to exact if any escape code occurs (rare ~0.5% of coeffs).
+            cmpi.w  #400,(a3)
+            bhi.w   vlc_ni_exact
+            movem.l d0-d1/a0,-(sp)      ; save bitstream state for rare escape fallback
             lea     _DCT_B14AC_10FAST,a6
             moveq   #-1,d2              ; i = -1
-            moveq   #0,d3               ; flag: 0=clean deferred, !=0=escape happened (exact fallback)
+            moveq   #0,d3               ; unused
 
             NEEDBITS_M
             lea     _DCT_B14DC_8FAST,a5
@@ -735,39 +742,14 @@ _vlc_non_intra_fast_reg:
 .nf_check_esc:
             cmpi.w  #65,d4
             bne.w   .nf_done
-            move.l  d0,d4
-            lsl.l   #6,d4
-            moveq   #26,d5
-            lsr.l   d5,d4
-            moveq   #64,d5
-            sub.l   d5,d4
-            add.l   d4,d2
-            cmp.l   d7,d2
-            bge.w   .nf_done
-            lsl.l   #8,d0
-            lsl.l   #4,d0
-            moveq   #12,d5
-            add.l   d5,d1
-            NEEDBITS_M
-            moveq   #0,d4
-            move.b  (a2,d2.l),d4
-            move.l  d0,d5
-            moveq   #20,d6
-            asr.l   d6,d5               ; SBITS(bit_buf, 12)
-            tst.l   d0
-            bpl.s   .nf_escp
-            subq.l  #1,d5
-.nf_escp:
-            add.l   d5,d5
-            addq.l  #1,d5               ; signed (2*s+1)
-            add.l   d4,d4
-            move.w  d5,(a1,d4.l)        ; deferred! (pmull handles it at exit)
-            lsl.l   #8,d0
-            lsl.l   #4,d0
-            moveq   #12,d5
-            add.l   d5,d1
-            NEEDBITS_M
-            bra.w   .nf_loop
+            ; Escape code: clear DCTblock, restore bitstream state, run exact VLC!
+            peor    E0,E0,E0
+            movea.l a1,a5
+            rept    16
+            store   E0,(a5)+
+            endr
+            movem.l (sp)+,d0-d1/a0
+            bra.w   vlc_ni_exact
 
 .nf_lt_0200:
             cmpi.l  #$00800000,d0
@@ -808,6 +790,7 @@ _vlc_non_intra_fast_reg:
             blt.w   .nf_normal
 
 .nf_done:
+            lea     12(sp),sp           ; drop saved d0-d1/a0
             moveq   #0,d5
             move.b  2(a5),d5
             lsl.l   d5,d0

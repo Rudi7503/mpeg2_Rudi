@@ -154,16 +154,13 @@
     - `test_pal_250.m2v --fast`: **`6.005 ms` (`41,63 fps`)**.
     - `test_interlaced_pal.m2v --fast`: `2.560` → **`2.552 ms` (`39,19 fps`, −8 ms)**.
     - `vob_play dvd_dump_small.vob --fast`: `25,23` → **`25,32 fps shown`**, `132` shown / `48` B-skipped, `>60ms: 40`, `dt_max=92,4 ms`.
-  - [x] **8.2** Mismatch-relaxed Sparse-IDCT (`_idct_set_fast_mode` in `asm/idct_ammx.s`, ignoriert `block[63]=16` unter `--fast`):
+  - [x] **8.2** *(Verworfen nach `fast_diff` + Sichtprüfung!)* Mismatch-relaxed Sparse-IDCT (`idct_set_fast_mode`) hatte einen Bug auf `block[63]` (`max_err=124, MSE=2,056, >10:202.158`; zusammen mit 8.3 `max_err=255, MSE=193,310`). Komplett entfernt (`asm/idct_ammx.s` zurück auf exakten Phase-6.4-Stand `2.760 B`).
+  - [x] **8.3** 4-wide AMMX-`pmull`-Dequant mit exaktem Overflow-Schutz (`_vlc_set_fast_mode` in `asm/vlc_68080.s`: `cmpi.w #400,(a3)` + Escape-Fallback auf exakt, 0 ungerade `.s`-Branches):
     - Default ohne `--fast`: alle 3 CRCs **100% bit-exakt** (`0x2882BAB4`, `0xFAF7A23F`, `0x0583A6A6`).
-    - `dvd_dump_small.vob --fast`: `6.948` → **`6.922 ms` (`26,05` → `26,15 fps`, −26 ms, 1,05× PAL!)**.
-    - `test_pal_250.m2v --fast`: `6.005` → **`5.852 ms` (`41,63` → `42,72 fps`, −153 ms / +2,6%, 1,71× PAL!)**.
-    - `test_interlaced_pal.m2v --fast`: `2.552` → **`2.481 ms` (`39,19` → `40,31 fps`, −71 ms / +2,9%, 1,61× PAL!)**.
-    - `vob_play dvd_dump_small.vob --fast`: `25,32` → **`25,55 fps shown`**, `dt_avg=39,0 ms`, `>60ms: 37`, `dt_max=92,1 ms`.
-  - [x] **8.3** 4-wide AMMX-`pmull`-Dequant (`_vlc_set_fast_mode` in `asm/vlc_68080.s`, `_vlc_non_intra_fast_reg` ohne `mulu.w`/`quant_matrix`-Load/Saturate/Mismatch im Innerloop, 0 ungerade `.s`-Branches):
-    - Default ohne `--fast`: alle 3 CRCs **100% bit-exakt** (`0x2882BAB4`, `0xFAF7A23F`, `0x0583A6A6`).
-    - `dvd_dump_small.vob --fast`: `6.922` → **`6.874 ms` (`26,15` → `26,33 fps`, −48 ms, 1,05× PAL!)**.
-    - `test_pal_250.m2v --fast`: `5.852` → **`5.365 ms` (`42,72` → `46,60 fps`, −487 ms / +9,1%, 1,86× PAL, 4,04× vs. C-Baseline!)**.
-    - `test_interlaced_pal.m2v --fast`: `2.481` → **`2.284 ms` (`40,31` → `43,78 fps`, −197 ms / +8,6%, 1,75× PAL!)**.
-    - `vob_play dvd_dump_small.vob --fast`: `25,55` → **`25,69 fps shown`**, `133` shown / **`47`** B-skipped, `dt_avg=38,7 ms`, `dt_max` `92,1` → **`86,8 ms`**.
+    - Pixel-Fehler-Check (`fast_diff` `XY+VLC` vs. exakt, >270 Mio. Pixel): `dvd_dump` `max_err=10, MSE=0,261, >10:0` · `test_pal_250` `max_err=4, MSE=0,039, >10:0` · `test_il_pal` `max_err=4, MSE=0,032, >10:0`!
+    - `dvd_dump_small.vob --fast`: **`7.000 ms` (`25,86 fps`, 1,03× PAL)**.
+    - `test_pal_250.m2v --fast`: **`5.860 ms` (`42,66 fps`, 1,71× PAL, +1,03 fps vs. exakt)**.
+    - `test_interlaced_pal.m2v --fast`: **`2.491 ms` (`40,15 fps`, 1,61× PAL, +1,08 fps vs. exakt)**.
+    - `vob_play dvd_dump_small.vob --fast`: **`25,39 fps shown`**, `132` shown / `48` B-skipped, `dt_avg=39,2 ms`, `dt_max=88,6 ms`, `>60ms: 38`.
+    - *(Ohne Escape-Fallback lief `pmull` auf `test_pal_250`/`test_il_pal` ab Frame #5 über: `max_err=255` — durch Overflow-Guard 100% behoben!)*
 - [ ] **Phase 9:** Disk-Streaming für echte 1-GB-DVD-`.VOB`s, `CTRL-C`/Window-Close, Seek.
