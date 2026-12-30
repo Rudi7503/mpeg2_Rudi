@@ -62,13 +62,10 @@ FAST_TAB_7  macro
             lea     (\1,d4.l),a5
             endm
 
-; FAST_TAB macro: \1=base_reg, top 10 bits * 4 without variable shift or d5!
+; FAST_TAB macro: \1=base_reg, top 10 bits * 4 using 68080 fast BFEXTU (2 ops instead of 5!)
 FAST_TAB    macro
-            move.l  d0,d4
-            swap    d4
-            lsr.w   #4,d4
-            andi.w  #$FFC,d4
-            lea     (\1,d4.w),a5
+            bfextu  d0{0:10},d4
+            lea     (\1,d4.l*4),a5
             endm
 
 _get_non_intra_block_68080:
