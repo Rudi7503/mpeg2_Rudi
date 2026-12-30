@@ -12,6 +12,7 @@ tools/deep_prof/build/
 
 # Large raw YUV dumps & local test clips
 *.yuv
+tests/*.m2v
 tests/dvd_dump_small.vob
 tests/A6000-PAL-Test.zip
 tests/starship_pal_25s.vob
