@@ -140,15 +140,14 @@ STORE_COPY_ROW macro
             adda.l  d0,a1
             endm
 
-; Macro: Load 8 bytes from (a1), unpack with E23=0 into E17:E18, add \1/\2, clamp, pack, store
-STORE_ADD_ROW macro
-            load    (a1),E16
-            vperm   #$80818283,E16,E23,E17
-            vperm   #$84858687,E16,E23,E18
-            paddw   E17,\1,\1
-            paddw   E18,\2,\2
-            packuswb \1,\2,E16
-            store   E16,(a1)
+; Macro: Unpack loaded row in \3 with E23=0 into E20:E21, add \1/\2, pack into E22, store to (a1), advance a1 += d0
+ADD_ROW_PIPE macro
+            vperm   #$80818283,\3,E23,E20
+            vperm   #$84858687,\3,E23,E21
+            paddw   E20,\1,\1
+            paddw   E21,\2,\2
+            packuswb \1,\2,E22
+            store   E22,(a1)
             adda.l  d0,a1
             endm
 
@@ -240,11 +239,11 @@ _mpeg2_idct_add_ammx:
 _idct_add_reg:
 
             cmpi.l  #129,d1
-            bne.s   .full_add
+            bne.w   .full_add
             move.w  (a0),d1
             andi.w  #$0070,d1
             cmpi.w  #$0040,d1
-            beq.s   .full_add
+            beq.w   .full_add
 
             move.w  (a0),d1
             ext.l   d1
@@ -254,27 +253,91 @@ _idct_add_reg:
             clr.w   126(a0)
 
             tst.w   d1
-            bmi.s   .dc_neg
+            bmi.w   .dc_neg
             vperm   #$77777777,d1,d1,E0
-            moveq   #7,d1
-.dc_pos_loop:
-            load    (a1),E1
+            movea.l a1,a0
+            load    (a0),E1
+            adda.l  d0,a0
+            load    (a0),E2
+            adda.l  d0,a0
+            load    (a0),E3
+            adda.l  d0,a0
+            load    (a0),E4
+            adda.l  d0,a0
             paddusb E0,E1,E1
+            paddusb E0,E2,E2
+            paddusb E0,E3,E3
+            paddusb E0,E4,E4
+            load    (a0),E5
+            adda.l  d0,a0
+            load    (a0),E6
+            adda.l  d0,a0
+            load    (a0),E7
+            adda.l  d0,a0
+            load    (a0),E8
             store   E1,(a1)
             adda.l  d0,a1
-            dbra    d1,.dc_pos_loop
+            store   E2,(a1)
+            adda.l  d0,a1
+            store   E3,(a1)
+            adda.l  d0,a1
+            store   E4,(a1)
+            adda.l  d0,a1
+            paddusb E0,E5,E5
+            paddusb E0,E6,E6
+            paddusb E0,E7,E7
+            paddusb E0,E8,E8
+            store   E5,(a1)
+            adda.l  d0,a1
+            store   E6,(a1)
+            adda.l  d0,a1
+            store   E7,(a1)
+            adda.l  d0,a1
+            store   E8,(a1)
             rts
 
 .dc_neg:
             neg.w   d1
             vperm   #$77777777,d1,d1,E0
-            moveq   #7,d1
-.dc_neg_loop:
-            load    (a1),E1
+            movea.l a1,a0
+            load    (a0),E1
+            adda.l  d0,a0
+            load    (a0),E2
+            adda.l  d0,a0
+            load    (a0),E3
+            adda.l  d0,a0
+            load    (a0),E4
+            adda.l  d0,a0
             psubusb E0,E1,E1
+            psubusb E0,E2,E2
+            psubusb E0,E3,E3
+            psubusb E0,E4,E4
+            load    (a0),E5
+            adda.l  d0,a0
+            load    (a0),E6
+            adda.l  d0,a0
+            load    (a0),E7
+            adda.l  d0,a0
+            load    (a0),E8
             store   E1,(a1)
             adda.l  d0,a1
-            dbra    d1,.dc_neg_loop
+            store   E2,(a1)
+            adda.l  d0,a1
+            store   E3,(a1)
+            adda.l  d0,a1
+            store   E4,(a1)
+            adda.l  d0,a1
+            psubusb E0,E5,E5
+            psubusb E0,E6,E6
+            psubusb E0,E7,E7
+            psubusb E0,E8,E8
+            store   E5,(a1)
+            adda.l  d0,a1
+            store   E6,(a1)
+            adda.l  d0,a1
+            store   E7,(a1)
+            adda.l  d0,a1
+            store   E8,(a1)
             rts
 
 .full_add:
@@ -338,13 +401,30 @@ _idct_add_reg:
             IDCT_1D_COL E0,E1,E2,E3,E4,E5,E6,E7
             IDCT_1D_COL E8,E9,E10,E11,E12,E13,E14,E15
             peor    E23,E23,E23
+            movea.l a1,a0                   ; a0 = prefetch ptr, a1 = store ptr
+            load    (a0),E16                ; prefetch rows 0..3 back-to-back!
+            adda.l  d0,a0
+            load    (a0),E17
+            adda.l  d0,a0
+            load    (a0),E18
+            adda.l  d0,a0
+            load    (a0),E19
+            adda.l  d0,a0
 
-            STORE_ADD_ROW E0,E8             ; row 0
-            STORE_ADD_ROW E2,E10            ; row 1
-            STORE_ADD_ROW E4,E12            ; row 2
-            STORE_ADD_ROW E6,E14            ; row 3
-            STORE_ADD_ROW E7,E15            ; row 4
-            STORE_ADD_ROW E5,E13            ; row 5
-            STORE_ADD_ROW E3,E11            ; row 6
-            STORE_ADD_ROW E1,E9             ; row 7
+            ADD_ROW_PIPE E0,E8,E16          ; row 0
+            load    (a0),E16                ; prefetch row 4
+            adda.l  d0,a0
+            ADD_ROW_PIPE E2,E10,E17         ; row 1
+            load    (a0),E17                ; prefetch row 5
+            adda.l  d0,a0
+            ADD_ROW_PIPE E4,E12,E18         ; row 2
+            load    (a0),E18                ; prefetch row 6
+            adda.l  d0,a0
+            ADD_ROW_PIPE E6,E14,E19         ; row 3
+            load    (a0),E19                ; prefetch row 7
+
+            ADD_ROW_PIPE E7,E15,E16         ; row 4
+            ADD_ROW_PIPE E5,E13,E17         ; row 5
+            ADD_ROW_PIPE E3,E11,E18         ; row 6
+            ADD_ROW_PIPE E1,E9,E19          ; row 7
             rts
