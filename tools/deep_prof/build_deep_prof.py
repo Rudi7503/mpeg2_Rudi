@@ -641,6 +641,7 @@ LINK_OBJS = " ".join([
     f"{OUT}/mc_deep.o",
     f"{OUT}/vlc_deep.o",
     f"{OUT}/slice_deep.o",
+    f"{PROJ}/asm/scan_68080.o",
 ])
 run(f"{CC} {CFLAGS} -o {OUT}/vob_deep_prof {LINK_OBJS} -noixemul -lm")
 print("BUILT:", f"{OUT}/vob_deep_prof")

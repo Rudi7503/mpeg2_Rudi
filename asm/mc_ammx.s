@@ -507,22 +507,44 @@ _mc_put_xy_16_reg:
             HPAIR_8B 8(a1),9(a1),E10,E11    ; row 0 right
             adda.l  d0,a1
 .loop:
+            ; --- Row 1: load BOTH halves before any store (hides load latency + clean 16B burst store!) ---
             HPAIR_8B (a1),1(a1),E12,E13     ; row 1 left
-            AVG4_BYTE E8,E9,E12,E13
-            store   E0,(a0)
             HPAIR_8B 8(a1),9(a1),E2,E3      ; row 1 right
-            AVG4_BYTE E10,E11,E2,E3
-            store   E0,8(a0)
             adda.l  d0,a1
+            por     E9,E13,E4
+            peor    E8,E12,E5
+            pavgb   E12,E8,E0
+            pand    E4,E5,E5
+            pand    E15,E5,E5
+            psubusb E5,E0,E0                ; E0 = left out
+            por     E11,E3,E4
+            peor    E10,E2,E5
+            pavgb   E2,E10,E1
+            pand    E4,E5,E5
+            pand    E15,E5,E5
+            psubusb E5,E1,E1                ; E1 = right out
+            store   E0,(a0)
+            store   E1,8(a0)
             adda.l  d0,a0
 
+            ; --- Row 2: load BOTH halves before any store ---
             HPAIR_8B (a1),1(a1),E8,E9       ; row 2 left
-            AVG4_BYTE E12,E13,E8,E9
-            store   E0,(a0)
             HPAIR_8B 8(a1),9(a1),E10,E11    ; row 2 right
-            AVG4_BYTE E2,E3,E10,E11
-            store   E0,8(a0)
             adda.l  d0,a1
+            por     E13,E9,E4
+            peor    E12,E8,E5
+            pavgb   E8,E12,E0
+            pand    E4,E5,E5
+            pand    E15,E5,E5
+            psubusb E5,E0,E0                ; E0 = left out
+            por     E3,E11,E4
+            peor    E2,E10,E5
+            pavgb   E10,E2,E1
+            pand    E4,E5,E5
+            pand    E15,E5,E5
+            psubusb E5,E1,E1                ; E1 = right out
+            store   E0,(a0)
+            store   E1,8(a0)
             adda.l  d0,a0
             dbra    d1,.loop
             rts
@@ -563,30 +585,52 @@ _mc_avg_xy_16_reg:
             HPAIR_8B 8(a1),9(a1),E10,E11
             adda.l  d0,a1
 .loop:
+            ; --- Row 1: preload dst (a0) EARLY + both src halves -> back-to-back 16B store! ---
+            load    (a0),E6
+            load    8(a0),E7
             HPAIR_8B (a1),1(a1),E12,E13
-            AVG4_BYTE E8,E9,E12,E13
-            load    (a0),E4
-            pavgb   E4,E0,E0
-            store   E0,(a0)
             HPAIR_8B 8(a1),9(a1),E2,E3
-            AVG4_BYTE E10,E11,E2,E3
-            load    8(a0),E4
-            pavgb   E4,E0,E0
-            store   E0,8(a0)
             adda.l  d0,a1
+            por     E9,E13,E4
+            peor    E8,E12,E5
+            pavgb   E12,E8,E0
+            pand    E4,E5,E5
+            pand    E15,E5,E5
+            psubusb E5,E0,E0
+            pavgb   E6,E0,E0
+            por     E11,E3,E4
+            peor    E10,E2,E5
+            pavgb   E2,E10,E1
+            pand    E4,E5,E5
+            pand    E15,E5,E5
+            psubusb E5,E1,E1
+            pavgb   E7,E1,E1
+            store   E0,(a0)
+            store   E1,8(a0)
             adda.l  d0,a0
 
+            ; --- Row 2: preload dst (a0) EARLY + both src halves -> back-to-back 16B store! ---
+            load    (a0),E6
+            load    8(a0),E7
             HPAIR_8B (a1),1(a1),E8,E9
-            AVG4_BYTE E12,E13,E8,E9
-            load    (a0),E4
-            pavgb   E4,E0,E0
-            store   E0,(a0)
             HPAIR_8B 8(a1),9(a1),E10,E11
-            AVG4_BYTE E2,E3,E10,E11
-            load    8(a0),E4
-            pavgb   E4,E0,E0
-            store   E0,8(a0)
             adda.l  d0,a1
+            por     E13,E9,E4
+            peor    E12,E8,E5
+            pavgb   E8,E12,E0
+            pand    E4,E5,E5
+            pand    E15,E5,E5
+            psubusb E5,E0,E0
+            pavgb   E6,E0,E0
+            por     E3,E11,E4
+            peor    E2,E10,E5
+            pavgb   E10,E2,E1
+            pand    E4,E5,E5
+            pand    E15,E5,E5
+            psubusb E5,E1,E1
+            pavgb   E7,E1,E1
+            store   E0,(a0)
+            store   E1,8(a0)
             adda.l  d0,a0
             dbra    d1,.loop
             rts
