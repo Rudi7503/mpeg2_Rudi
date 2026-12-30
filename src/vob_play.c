@@ -10,6 +10,7 @@
 #include <proto/dos.h>
 #include <proto/timer.h>
 #include <devices/timer.h>
+#include <utility/hooks.h>
 #include "libraries/mpega.h"
 #else
 #include <sys/time.h>
@@ -20,6 +21,7 @@
 #include "mpeg2.h"
 #include "mpeg2_internal.h"
 #include "demux_ps.h"
+#include "stream_ps.h"
 #include "saga_display.h"
 #include "audio_arne.h"
 
@@ -69,6 +71,37 @@ static struct MsgPort *g_timer_mp = NULL;
 static struct timerequest *g_timer_tr = NULL;
 static struct Device *g_TimerBase = NULL;
 static uint32_t g_eclock_freq = 0;
+
+static ps_stream_t g_ps_stream;
+
+static ULONG mpega_bs_hook_func(struct Hook *hook __asm("a0"),
+                                APTR handle __asm("a2"),
+                                MPEGA_ACCESS *acc __asm("a1")) {
+    (void)hook;
+    (void)handle;
+    switch (acc->func) {
+        case MPEGA_BSFUNC_OPEN:
+            acc->data.open.stream_size = 0;
+            return (ULONG)&g_ps_stream;
+        case MPEGA_BSFUNC_CLOSE:
+            return 0;
+        case MPEGA_BSFUNC_READ:
+            return (ULONG)ps_stream_read_audio(&g_ps_stream,
+                                               (uint8_t *)acc->data.read.buffer,
+                                               (size_t)acc->data.read.num_bytes);
+        case MPEGA_BSFUNC_SEEK:
+            return 1; /* streaming FIFO does not seek backwards */
+        default:
+            return 0;
+    }
+}
+
+static struct Hook g_bs_hook = {
+    { NULL, NULL },
+    (ULONG (*)())mpega_bs_hook_func,
+    NULL,
+    NULL
+};
 
 static void timer_init(void) {
     if (g_TimerBase) return;
@@ -142,58 +175,38 @@ extern void vlc_set_fast_mode(int fast);
     vlc_set_fast_mode(fast_mode);
 #endif
 
-    FILE *f = fopen(path, "rb");
-    if (!f) { fprintf(stderr, "Failed to open %s\n", path); return 1; }
-    fseek(f, 0, SEEK_END);
-    long fsize = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    uint8_t *raw = (uint8_t *)malloc((size_t)fsize);
-    if (!raw || (long)fread(raw, 1, (size_t)fsize, f) != fsize) {
-        fprintf(stderr, "Failed to read %s\n", path);
-        fclose(f); free(raw); return 1;
+    if (ps_stream_open(&g_ps_stream, path) != 0) {
+        fprintf(stderr, "Failed to open %s\n", path);
+        timer_cleanup();
+        return 1;
     }
-    fclose(f);
 
-    ps_demux_result_t ps;
-    if (demux_ps_memory(raw, (size_t)fsize, &ps) != 0) {
-        fprintf(stderr, "demux_ps_memory failed\n");
-        free(raw); return 1;
-    }
-    free(raw);
-
-    printf("PS Demux: packs=%lu video=%lu B audio=%s (0x%02X) %lu B\n",
-           (unsigned long)ps.packs,
-           (unsigned long)ps.video_len,
-           demux_ps_audio_name(ps.audio_type),
-           (unsigned)ps.audio_id,
-           (unsigned long)ps.audio_len);
-    if (ps.has_video_pts || ps.has_audio_pts) {
+    printf("PS Stream: size=%lu B audio=%s (0x%02X) (constant ~1.8 MB I/O RAM)\n",
+           (unsigned long)g_ps_stream.file_size,
+           demux_ps_audio_name(g_ps_stream.audio_type),
+           (unsigned)g_ps_stream.audio_id);
+    if (g_ps_stream.has_video_pts || g_ps_stream.has_audio_pts) {
         printf("PTS: video=%lu audio=%lu (90kHz) -> A/V offset=%ld ms\n",
-               (unsigned long)ps.first_video_pts,
-               (unsigned long)ps.first_audio_pts,
-               (long)ps.av_offset_ms);
+               (unsigned long)g_ps_stream.first_video_pts,
+               (unsigned long)g_ps_stream.first_audio_pts,
+               (long)g_ps_stream.av_offset_ms);
     }
 
 #ifdef __amigaos__
-    /* Quick mpega.library v2.7 probe & audio decode check for AC-3 / MP2 */
+    /* Streaming mpega.library v2.7 hook: ZERO temp file, ZERO RAM growth on 2-hour DVDs! */
     MPEGA_STREAM *ms = NULL;
-    const char *tmp_audio = "RAM:vob_audio.tmp";
-    if (use_audio && (ps.audio_type == PS_AUDIO_AC3 || ps.audio_type == PS_AUDIO_MP2) && ps.audio_len > 0) {
-        FILE *af = fopen(tmp_audio, "wb");
-        if (af) {
-            fwrite(ps.audio_buf, 1, ps.audio_len, af);
-            fclose(af);
-        }
+    if (use_audio && (g_ps_stream.audio_type == PS_AUDIO_AC3 || g_ps_stream.audio_type == PS_AUDIO_MP2)) {
         MPEGABase = OpenLibrary((CONST_STRPTR)"LIBS:mpega.library", 2);
         if (MPEGABase) {
             MPEGA_CTRL ctrl;
             memset(&ctrl, 0, sizeof(ctrl));
+            ctrl.bs_access = &g_bs_hook;
             ctrl.stream_buffer_size = 16384;
-            ms = MPEGA_open((char *)tmp_audio, &ctrl);
+            ms = MPEGA_open((char *)"stream://vob", &ctrl);
             if (ms) {
-                printf("Audio: mpega.library v%d.%d opened %s (%ld Hz, %d ch, %d kbps)\n",
+                printf("Audio: mpega.library v%d.%d opened %s stream (%ld Hz, %d ch, %d kbps)\n",
                        (int)MPEGABase->lib_Version, (int)MPEGABase->lib_Revision,
-                       demux_ps_audio_name(ps.audio_type),
+                       demux_ps_audio_name(g_ps_stream.audio_type),
                        (long)ms->frequency, (int)ms->channels, (int)ms->bitrate);
                 if (arne_open((int)ms->frequency) == 0) {
                     printf("Audio: SAGA Arne DMA opened @ %ld Hz\n", (long)ms->frequency);
@@ -201,7 +214,7 @@ extern void vlc_set_fast_mode(int fast);
                     printf("Audio: SAGA Arne DMA open failed (silent decode)\n");
                 }
             } else {
-                printf("Audio: MPEGA_open failed for %s\n", demux_ps_audio_name(ps.audio_type));
+                printf("Audio: MPEGA_open failed for %s\n", demux_ps_audio_name(g_ps_stream.audio_type));
             }
         } else {
             printf("Audio: LIBS:mpega.library v2+ not available\n");
@@ -210,14 +223,19 @@ extern void vlc_set_fast_mode(int fast);
 #endif
 
     mpeg2dec_t *dec = mpeg2_init();
-    if (!dec) { demux_ps_free(&ps); return 1; }
+    if (!dec) { ps_stream_close(&g_ps_stream); timer_cleanup(); return 1; }
 #ifdef __m68k__
     mpeg2_idct_copy = mpeg2_idct_copy_ammx;
     mpeg2_idct_add  = mpeg2_idct_add_ammx;
     mpeg2_mc        = mpeg2_mc_ammx;
 #endif
     const mpeg2_info_t *info = mpeg2_info(dec);
-    mpeg2_buffer(dec, ps.video_buf, ps.video_buf + ps.video_len);
+    uint8_t *vid_chunk = (uint8_t *)malloc(PS_VID_CHUNK_MAX);
+    if (!vid_chunk) { mpeg2_close(dec); ps_stream_close(&g_ps_stream); timer_cleanup(); return 1; }
+    {
+        int n0 = ps_stream_read_video(&g_ps_stream, vid_chunk, PS_VID_CHUNK_MAX);
+        if (n0 > 0) mpeg2_buffer(dec, vid_chunk, vid_chunk + n0);
+    }
 
     uint32_t width = 0, height = 0, frames = 0, skipped_b = 0;
     uint32_t frame_us = 40000; /* default 25fps PAL */
@@ -358,10 +376,17 @@ extern void vlc_set_fast_mode(int fast);
         mpeg2_state_t st = mpeg2_parse(dec);
         switch (st) {
             case STATE_BUFFER:
-                if (!flushed) {
-                    flushed = 1;
-                    mpeg2_buffer(dec, seq_end, seq_end + 4);
-                } else running = 0;
+                {
+                    int n_vid = ps_stream_read_video(&g_ps_stream, vid_chunk, PS_VID_CHUNK_MAX);
+                    if (n_vid > 0) {
+                        mpeg2_buffer(dec, vid_chunk, vid_chunk + n_vid);
+                    } else if (!flushed) {
+                        flushed = 1;
+                        mpeg2_buffer(dec, seq_end, seq_end + 4);
+                    } else {
+                        running = 0;
+                    }
+                }
                 break;
             case STATE_SEQUENCE:
                 width  = info->sequence->width;
@@ -614,11 +639,11 @@ extern void vlc_set_fast_mode(int fast);
         MPEGA_close(ms);
     }
     if (MPEGABase) { CloseLibrary(MPEGABase); MPEGABase = NULL; }
-    remove(tmp_audio);
 #endif
     if (display_opened) saga_display_close();
     mpeg2_close(dec);
-    demux_ps_free(&ps);
+    free(vid_chunk);
+    ps_stream_close(&g_ps_stream);
     timer_cleanup();
     return 0;
 }
