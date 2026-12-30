@@ -643,11 +643,17 @@ _mpeg2_slice:
             move.w  d4,O_DCPRED+2(a4)
             move.w  d4,O_DCPRED+4(a4)
 
-; ---- NEXT_MACROBLOCK ----
+; ---- NEXT_MACROBLOCK (inlined fastpath: 44/45 MBs skip bsr/rts/tst/bne!) ----
 .next_mb:
-            bsr.w   do_next_mb
+            move.l  O_OFFSET(a4),d4
+            addi.l  #16,d4
+            move.l  d4,O_OFFSET(a4)
+            cmp.l   O_WIDTH(a4),d4
+            bne.s   .nmb_fast_ok
+            bsr.w   do_next_mb_row
             tst.l   d4
             bne.w   .slice_exit
+.nmb_fast_ok:
 
             ; mba_inc loop
             NB_M
@@ -961,12 +967,7 @@ do_qscale:
 ; =========================================================================
 ; Helper: do_next_mb -> d4=0 continue, d4=1 end of picture
 ; =========================================================================
-do_next_mb:
-            move.l  O_OFFSET(a4),d4
-            addi.l  #16,d4
-            move.l  d4,O_OFFSET(a4)
-            cmp.l   O_WIDTH(a4),d4
-            bne.s   .nmb_ok
+do_next_mb_row:
             move.l  O_SLSTRIDE(a4),d4
             add.l   d4,O_DEST0(a4)
             move.l  O_SLUVSTR(a4),d4
@@ -976,13 +977,23 @@ do_next_mb:
             addi.l  #16,d4
             move.l  d4,O_VOFFSET(a4)
             cmp.l   O_LIMITY(a4),d4
-            bhi.s   .nmb_end
+            bhi.s   .nmbr_end
             clr.l   O_OFFSET(a4)
-.nmb_ok:
             moveq   #0,d4
             rts
-.nmb_end:
+.nmbr_end:
             moveq   #1,d4
+            rts
+
+do_next_mb:
+            move.l  O_OFFSET(a4),d4
+            addi.l  #16,d4
+            move.l  d4,O_OFFSET(a4)
+            cmp.l   O_WIDTH(a4),d4
+            bne.s   .nmb_ok
+            bra.s   do_next_mb_row
+.nmb_ok:
+            moveq   #0,d4
             rts
 
 ; =========================================================================
