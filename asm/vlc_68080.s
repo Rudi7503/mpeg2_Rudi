@@ -133,9 +133,8 @@ vlc_ni_exact:
             addq.l  #1,d5
             add.l   d5,d1               ; bits += tab->len + 1
             moveq   #0,d5
-            move.b  1(a5),d5            ; tab->level
-            add.l   d5,d5
-            addq.l  #1,d5               ; 2 * tab->level + 1
+            move.b  3(a5),d5            ; precomputed 2 * tab->level + 1 (in B14 LUT byte 3!)
+.have_2l1:
             mulu.w  d6,d5               ; (2*level+1) * quant_matrix[j] (d6 upper ignored)
             lsr.l   #1,d5               ; (>>5)<<4 == (>>1)&~15
             andi.w  #$FFF0,d5
@@ -249,7 +248,7 @@ vlc_ni_exact:
             move.b  (a5),d4
             add.l   d4,d2
             cmp.l   d7,d2
-            blt.w   .normal_code
+            blt.w   .normal_code_slow
             bra.w   .done
 
 .lt_0080:
@@ -260,8 +259,23 @@ vlc_ni_exact:
             move.b  (a5),d4
             add.l   d4,d2
             cmp.l   d7,d2
-            blt.w   .normal_code
+            blt.w   .normal_code_slow
             bra.w   .done
+
+.normal_code_slow:
+            move.b  (a2,d2.l),d4        ; j = scan[i]
+            moveq   #0,d5
+            move.b  2(a5),d5            ; tab->len
+            add.l   d4,d4
+            lsl.l   d5,d0
+            move.w  (a3,d4.l),d6
+            addq.l  #1,d5
+            add.l   d5,d1
+            moveq   #0,d5
+            move.b  1(a5),d5
+            add.l   d5,d5
+            addq.l  #1,d5
+            bra.w   .have_2l1
 
 .lt_0020:
             TAB_LOOKUP _DCT_16,16,0
@@ -277,7 +291,7 @@ vlc_ni_exact:
             move.b  (a5),d4
             add.l   d4,d2
             cmp.l   d7,d2
-            blt.w   .normal_code
+            blt.w   .normal_code_slow
 
 .done:
             andi.l  #16,d3
