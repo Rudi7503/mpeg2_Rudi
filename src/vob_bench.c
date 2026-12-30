@@ -381,7 +381,7 @@ extern void vlc_set_fast_mode(int fast);
                         }
                         total_frames++;
                     }
-                    if (state == STATE_END) running = 0;
+                    if (state == STATE_END && flushed) running = 0;
                     break;
                 default:
                     break;
