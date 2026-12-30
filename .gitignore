@@ -10,8 +10,11 @@ idct_harness
 mc_harness
 tools/deep_prof/build/
 
-# Large raw YUV dumps
+# Large raw YUV dumps & local test clips
 *.yuv
+tests/A6000-PAL-Test.zip
+tests/starship_pal_25s.vob
+tests/toby_pal/
 
 # Temp / OS files
 *.tmp

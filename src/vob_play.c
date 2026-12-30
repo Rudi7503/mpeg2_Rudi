@@ -55,6 +55,7 @@ static const mpeg2_mc_t mpeg2_mc_ammx = {
 };
 
 struct Library *MPEGABase = NULL;
+#define MAX_RING_SLOTS 256
 #define MPEGA_open(name, ctrl) \
     LP2(30, MPEGA_STREAM *, MPEGA_open, char *, name, a0, MPEGA_CTRL *, ctrl, a1, struct Library *, MPEGABase)
 #define MPEGA_close(ms) \
@@ -133,7 +134,7 @@ extern void vlc_set_fast_mode(int fast);
         else if (strcmp(argv[i], "--predecode") == 0 && i + 1 < argc) {
             predecode_target = atoi(argv[++i]);
             if (predecode_target < 1) predecode_target = 1;
-            if (predecode_target > 64) predecode_target = 64;
+            if (predecode_target > MAX_RING_SLOTS - 2) predecode_target = MAX_RING_SLOTS - 2;
         }
     }
 #ifdef __m68k__
@@ -235,10 +236,10 @@ extern void vlc_set_fast_mode(int fast);
 
     /* Pre-decoded YUV422 ring buffer (64-byte aligned FastRAM) */
     int ring_size = (predecode_target > 12) ? (predecode_target + 2) : 12;
-    if (ring_size > 64) ring_size = 64;
-    uint8_t *ring_alloc[64];
-    uint8_t *ring_buf[64];
-    uint8_t *ring_disp[64];
+    if (ring_size > MAX_RING_SLOTS) ring_size = MAX_RING_SLOTS;
+    uint8_t *ring_alloc[MAX_RING_SLOTS];
+    uint8_t *ring_buf[MAX_RING_SLOTS];
+    uint8_t *ring_disp[MAX_RING_SLOTS];
     memset(ring_alloc, 0, sizeof(ring_alloc));
     memset(ring_buf, 0, sizeof(ring_buf));
     memset(ring_disp, 0, sizeof(ring_disp));
@@ -254,6 +255,7 @@ extern void vlc_set_fast_mode(int fast);
     static WORD pcm_l[MPEGA_PCM_SIZE], pcm_r[MPEGA_PCM_SIZE];
     WORD *pcm[MPEGA_MAX_CHANNELS] = { pcm_l, pcm_r };
     uint32_t audio_frames = 0, audio_samples = 0;
+    uint64_t audio_us = 0;
     int audio_eof = 0;
 #endif
 
@@ -273,7 +275,10 @@ extern void vlc_set_fast_mode(int fast);
                     uint64_t elapsed_a = get_time_us() - t0;
                     uint64_t target_a = (elapsed_a + 600000ULL) * (uint64_t)ms->frequency / 1000000ULL;
                     while (arne_can_write() && audio_samples < target_a) {
-                        LONG n = MPEGA_decode_frame(ms, pcm);
+                        LONG n;
+                        uint64_t ta0 = get_time_us();
+                        n = MPEGA_decode_frame(ms, pcm);
+                        audio_us += (get_time_us() - ta0);
                         if (n > 0) {
                             arne_write_stereo(pcm[0], (ms->channels > 1) ? pcm[1] : pcm[0], (int)n);
                             audio_frames++;
@@ -298,7 +303,10 @@ extern void vlc_set_fast_mode(int fast);
                         uint64_t elapsed_a = now - t0;
                         uint64_t target_a = (elapsed_a + 600000ULL) * (uint64_t)ms->frequency / 1000000ULL;
                         while (arne_can_write() && audio_samples < target_a) {
-                            LONG n = MPEGA_decode_frame(ms, pcm);
+                            LONG n;
+                            uint64_t ta0 = get_time_us();
+                            n = MPEGA_decode_frame(ms, pcm);
+                            audio_us += (get_time_us() - ta0);
                             if (n > 0) {
                                 arne_write_stereo(pcm[0], (ms->channels > 1) ? pcm[1] : pcm[0], (int)n);
                                 audio_frames++;
@@ -416,7 +424,10 @@ extern void vlc_set_fast_mode(int fast);
                     uint64_t elapsed_a = get_time_us() - t0;
                     uint64_t target_a = (elapsed_a + 600000ULL) * (uint64_t)ms->frequency / 1000000ULL;
                     while (arne_can_write() && audio_samples < target_a) {
-                        LONG n = MPEGA_decode_frame(ms, pcm);
+                        LONG n;
+                        uint64_t ta0 = get_time_us();
+                        n = MPEGA_decode_frame(ms, pcm);
+                        audio_us += (get_time_us() - ta0);
                         if (n > 0) {
                             arne_write_stereo(pcm[0], (ms->channels > 1) ? pcm[1] : pcm[0], (int)n);
                             audio_frames++;
@@ -485,7 +496,10 @@ extern void vlc_set_fast_mode(int fast);
                         if (ms) {
                             /* Prime first chunk immediately (384 ms) without blocking */
                             while (arne_can_write()) {
-                                LONG n = MPEGA_decode_frame(ms, pcm);
+                                LONG n;
+                                uint64_t ta0 = get_time_us();
+                                n = MPEGA_decode_frame(ms, pcm);
+                                audio_us += (get_time_us() - ta0);
                                 if (n <= 0) break;
                                 arne_write_stereo(pcm[0], (ms->channels > 1) ? pcm[1] : pcm[0], (int)n);
                                 audio_frames++;
@@ -558,7 +572,7 @@ extern void vlc_set_fast_mode(int fast);
 #endif
     }
     uint64_t t1 = get_time_us();
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < MAX_RING_SLOTS; i++) {
         if (ring_alloc[i]) { free(ring_alloc[i]); ring_alloc[i] = NULL; ring_buf[i] = NULL; }
     }
     double ms_tot = (double)(t1 - t0) / 1000.0;
@@ -579,8 +593,10 @@ extern void vlc_set_fast_mode(int fast);
 #ifdef __amigaos__
     if (ms) {
         arne_close();
-        printf("Audio decoded in lockstep: %lu frames, %lu samples\n",
-               (unsigned long)audio_frames, (unsigned long)audio_samples);
+        printf("Audio decoded in lockstep: %lu frames, %lu samples (%.1f ms total, %.2f ms/frame)\n",
+               (unsigned long)audio_frames, (unsigned long)audio_samples,
+               (double)audio_us / 1000.0,
+               audio_frames ? ((double)audio_us / 1000.0 / (double)audio_frames) : 0.0);
         MPEGA_close(ms);
     }
     if (MPEGABase) { CloseLibrary(MPEGABase); MPEGABase = NULL; }
