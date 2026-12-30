@@ -1024,8 +1024,8 @@ do_intra_dct:
 .idc_lum_zero:
             lsl.l   #3,d0
             addq.l  #3,d1
-            moveq   #0,d5
-            bra.w   .idc_add_dc
+            move.w  O_DCPRED(a4),(a1)   ; cc==0 known: skip add/writeback!
+            bra.w   .idc_vlc
 .idc_lum_long:
             move.l  d0,d4
             moveq   #23,d5
@@ -1065,8 +1065,10 @@ do_intra_dct:
             add.l   d0,d0
             add.l   d0,d0
             addq.l  #2,d1
-            moveq   #0,d5
-            bra.s   .idc_add_dc
+            move.l  d3,d4
+            add.l   d4,d4
+            move.w  O_DCPRED(a4,d4.l),(a1) ; skip add/writeback!
+            bra.s   .idc_vlc
 .idc_chr_long:
             move.l  d0,d4
             moveq   #22,d5
@@ -1106,9 +1108,11 @@ do_intra_dct:
 .idc_add_dc:
             move.l  d3,d4
             add.l   d4,d4
-            add.w   O_DCPRED(a4,d4.l),d5
-            move.w  d5,O_DCPRED(a4,d4.l)
+            lea     O_DCPRED(a4,d4.l),a5
+            add.w   (a5),d5
+            move.w  d5,(a5)
             move.w  d5,(a1)
+.idc_vlc:
 
             ; a3 = quant_matrix (already loaded by caller!)
             tst.l   O_IVLC(a4)
