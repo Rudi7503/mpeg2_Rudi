@@ -257,6 +257,8 @@ extern void vlc_set_fast_mode(int fast);
     uint32_t audio_frames = 0, audio_samples = 0;
     uint64_t audio_us = 0;
     int audio_eof = 0;
+    uint64_t yuv_us = 0;
+    uint32_t yuv_frames = 0;
 #endif
 
     while (running) {
@@ -443,27 +445,33 @@ extern void vlc_set_fast_mode(int fast);
                 if (!got_frame && !skip_this_pic && info->display_fbuf && ring_size > 0) {
                     got_frame = 1;
                     if (display_opened) {
+                        uint64_t ty0 = get_time_us();
                         saga_display_convert_yuv420(info->display_fbuf->buf[0],
                                                     info->display_fbuf->buf[1],
                                                     info->display_fbuf->buf[2],
                                                     ring_buf[ring_wr],
                                                     width, height);
+                        yuv_us += (get_time_us() - ty0);
+                        yuv_frames++;
                     }
                     ring_disp[ring_wr] = ring_buf[ring_wr];
                     ring_wr = (ring_wr + 1) % ring_size;
-                    if (vbl_ring_on) {
+                    if (use_sync && ring_size > 0 && info->display_picture && info->display_picture->nb_fields == 3) {
                         /* 3:2 pulldown (soft-telecine NTSC cinema DVDs): nb_fields==3 means +0.5 frame */
-                        if (info->display_picture && info->display_picture->nb_fields == 3) {
-                            rff_half++;
-                            if (rff_half >= 2) {
-                                rff_half -= 2;
-                                int cur_cnt = (ring_wr - saga_display_vbl_ring_get_rd() + ring_size) % ring_size;
-                                if (cur_cnt < ring_size - 1) {
-                                    ring_disp[ring_wr] = NULL;
-                                    ring_wr = (ring_wr + 1) % ring_size;
-                                }
+                        rff_half++;
+                        if (rff_half >= 2) {
+                            rff_half -= 2;
+                            int cur_cnt = vbl_ring_on
+                                ? ((ring_wr - saga_display_vbl_ring_get_rd() + ring_size) % ring_size)
+                                : (ring_count + 1);
+                            if (cur_cnt < ring_size - 1) {
+                                ring_disp[ring_wr] = NULL;
+                                ring_wr = (ring_wr + 1) % ring_size;
+                                if (!vbl_ring_on) ring_count++;
                             }
                         }
+                    }
+                    if (vbl_ring_on) {
                         saga_display_vbl_ring_set_wr(ring_wr);
                         ring_count = (ring_wr - saga_display_vbl_ring_get_rd() + ring_size) % ring_size;
                     } else {
@@ -581,6 +589,12 @@ extern void vlc_set_fast_mode(int fast);
            (unsigned long)width, (unsigned long)height,
            1000000.0 / (double)frame_us, ms_tot,
            (ms_tot > 0.0) ? ((double)frames * 1000.0 / ms_tot) : 0.0);
+    if (yuv_frames > 0) {
+        printf("YUV420->422 AMMX: %.1f ms total (%.2f ms/frame, %lu frames)\n",
+               (double)yuv_us / 1000.0,
+               (double)yuv_us / 1000.0 / (double)yuv_frames,
+               (unsigned long)yuv_frames);
+    }
     if (dt_cnt > 0) {
         printf("Pacing: dt_min=%.1f ms dt_avg=%.1f ms dt_max=%.1f ms (>60ms: %lu) ring_min=%d vbls=%lu\n",
                (double)dt_min / 1000.0, (double)dt_sum / (double)dt_cnt / 1000.0,
