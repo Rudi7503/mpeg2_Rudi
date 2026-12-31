@@ -8,7 +8,7 @@
 
 #define PS_RAW_BUF_SIZE  (256u * 1024u)
 #define PS_VID_FIFO_SIZE (1024u * 1024u)
-#define PS_AUD_FIFO_SIZE (512u * 1024u)
+#define PS_AUD_FIFO_SIZE (2048u * 1024u)
 #define PS_VID_CHUNK_MAX (128u * 1024u)
 
 typedef struct {

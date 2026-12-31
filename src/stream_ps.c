@@ -170,10 +170,10 @@ int ps_stream_pump(ps_stream_t *s, int target_vid) {
         size_t a_free = PS_AUD_FIFO_SIZE - s->aud_cnt;
         if (target_vid) {
             if (v_free < 16384u) break;
-            if (s->audio_type != PS_AUDIO_NONE && a_free < 16384u) break;
+            if (s->audio_type != PS_AUDIO_NONE && a_free < 16384u && s->vid_cnt > 0) break;
         } else {
             if (a_free < 16384u) break;
-            if (v_free < 16384u) break;
+            if (v_free < 16384u && s->aud_cnt > 0) break;
         }
 
         refill_raw(s);
