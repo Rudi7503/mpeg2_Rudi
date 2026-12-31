@@ -717,9 +717,8 @@ _vlc_non_intra_fast_reg:
             addq.l  #1,d5
             add.l   d5,d1               ; bits += len + 1
             moveq   #0,d5
-            move.b  1(a5),d5            ; level (1..40)
-            add.l   d5,d5
-            addq.l  #1,d5               ; 2*level + 1
+            move.b  3(a5),d5            ; precomputed 2*level + 1 (in B14 LUT byte 3!)
+.nf_have_2l1:
             tst.l   d0                  ; sign bit
             bpl.s   .nf_pos
             neg.w   d5                  ; -(2*level + 1)
@@ -770,7 +769,7 @@ _vlc_non_intra_fast_reg:
             move.b  (a5),d4
             add.l   d4,d2
             cmp.l   d7,d2
-            blt.w   .nf_normal
+            blt.w   .nf_normal_slow
             bra.w   .nf_done
 
 .nf_lt_0080:
@@ -781,8 +780,22 @@ _vlc_non_intra_fast_reg:
             move.b  (a5),d4
             add.l   d4,d2
             cmp.l   d7,d2
-            blt.w   .nf_normal
+            blt.w   .nf_normal_slow
             bra.w   .nf_done
+
+.nf_normal_slow:
+            move.b  (a2,d2.l),d4        ; j = scan[i]
+            moveq   #0,d5
+            move.b  2(a5),d5            ; len
+            add.l   d4,d4
+            lsl.l   d5,d0
+            addq.l  #1,d5
+            add.l   d5,d1
+            moveq   #0,d5
+            move.b  1(a5),d5
+            add.l   d5,d5
+            addq.l  #1,d5
+            bra.w   .nf_have_2l1
 
 .nf_lt_0020:
             TAB_LOOKUP _DCT_16,16,0
@@ -798,7 +811,7 @@ _vlc_non_intra_fast_reg:
             move.b  (a5),d4
             add.l   d4,d2
             cmp.l   d7,d2
-            blt.w   .nf_normal
+            blt.w   .nf_normal_slow
 
 .nf_done:
             lea     12(sp),sp           ; drop saved d0-d1/a0
